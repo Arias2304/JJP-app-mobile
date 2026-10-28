@@ -1,0 +1,107 @@
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'core/router/app_router.dart';
+import 'core/services/firebase_bootstrap.dart';
+import 'core/services/notification_navigation_service.dart';
+import 'core/services/push_notification_service.dart';
+import 'core/theme/app_theme.dart';
+import 'features/auth/presentation/auth_providers.dart';
+import 'shared/widgets/configuration_required_page.dart';
+
+class JjpApp extends ConsumerStatefulWidget {
+  const JjpApp({super.key});
+
+  @override
+  ConsumerState<JjpApp> createState() => _JjpAppState();
+}
+
+class _JjpAppState extends ConsumerState<JjpApp> {
+  final _messengerKey = GlobalKey<ScaffoldMessengerState>();
+  ProviderSubscription<AsyncValue<User?>>? _authSubscription;
+  bool _pushStarted = false;
+
+  @override
+  void initState() {
+    super.initState();
+  }
+
+  void _startPushWhenFirebaseIsReady() {
+    if (_pushStarted) return;
+    _pushStarted = true;
+    _authSubscription = ref.listenManual<AsyncValue<User?>>(
+      authStateProvider,
+      (_, next) {
+        final user = next.valueOrNull;
+        if (user != null) _registerDevice(user.uid);
+      },
+      fireImmediately: true,
+    );
+    _initializePush();
+  }
+
+  Future<void> _initializePush() async {
+    await ref.read(pushNotificationServiceProvider).initialize(
+          onForeground: (message) {
+            final text = message.body ?? message.title;
+            if (text != null && text.isNotEmpty) {
+              _messengerKey.currentState
+                  ?.showSnackBar(SnackBar(content: Text(text)));
+            }
+          },
+          onNotificationTap: (notification) async {
+            final route = NotificationNavigationService.routeFor(notification);
+            if (route == null) {
+              _showUnavailable();
+              return;
+            }
+            ref.read(appRouterProvider).push(route);
+          },
+          onAuthenticationRequired: () =>
+              ref.read(appRouterProvider).go('/login'),
+          onUnavailable: _showUnavailable,
+        );
+  }
+
+  Future<void> _registerDevice(String userId) async {
+    try {
+      await ref.read(pushNotificationServiceProvider).registerForUser(userId);
+    } catch (_) {
+      // FCM is an additional channel and must never block a successful login.
+    }
+  }
+
+  void _showUnavailable() => _messengerKey.currentState?.showSnackBar(
+        const SnackBar(
+            content: Text('Esta información ya no está disponible.')),
+      );
+
+  @override
+  void dispose() {
+    _authSubscription?.close();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final firebaseAvailable = ref.watch(firebaseAvailableProvider);
+    if (!firebaseAvailable) {
+      return MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.theme,
+        home: const ConfigurationRequiredPage(),
+      );
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _startPushWhenFirebaseIsReady();
+    });
+    return MaterialApp.router(
+      scaffoldMessengerKey: _messengerKey,
+      debugShowCheckedModeBanner: false,
+      title: 'JJP Ingeniería',
+      theme: AppTheme.theme,
+      routerConfig: ref.watch(appRouterProvider),
+    );
+  }
+}

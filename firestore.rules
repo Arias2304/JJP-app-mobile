@@ -1,0 +1,1044 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function userData() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function hasRole(role) { return signedIn() && userData().isActive == true && userData().role == role; }
+    function isAdmin() { return hasRole('admin'); }
+    function member(projectId, userId) { return get(/databases/$(database)/documents/project_members/$(projectId + '_' + userId)); }
+    function isProjectMember(projectId) { return signedIn() && member(projectId, request.auth.uid).data.isActive == true; }
+    function isSupervisor(projectId) { return hasRole('supervisor') && get(/databases/$(database)/documents/projects/$(projectId)).data.supervisorId == request.auth.uid; }
+    function isManager(projectId) { return hasRole('manager') && get(/databases/$(database)/documents/projects/$(projectId)).data.managerId == request.auth.uid; }
+    function isWorker(projectId) { return isProjectMember(projectId) && member(projectId, request.auth.uid).data.projectRole == 'worker'; }
+    function isClient(projectId) { return isProjectMember(projectId) && member(projectId, request.auth.uid).data.projectRole == 'client'; }
+    function task(taskId) { return get(/databases/$(database)/documents/tasks/$(taskId)); }
+    function objective(objectiveId) { return get(/databases/$(database)/documents/task_objectives/$(objectiveId)); }
+    // New HU 3.6.1 hierarchy. `objective` above deliberately continues to
+    // mean task_objectives because progress reports keep that legacy contract.
+    function projectObjective(objectiveId) { return get(/databases/$(database)/documents/project_objectives/$(objectiveId)); }
+    function projectActivity(activityId) { return get(/databases/$(database)/documents/project_activities/$(activityId)); }
+    function activityTemplate(templateId) { return get(/databases/$(database)/documents/activity_templates/$(templateId)); }
+    function canReadStructure(projectId) { return isAdmin() || isManager(projectId) || isSupervisor(projectId) || isWorker(projectId); }
+    function canConfigureInternal(projectId) { return isAdmin() || isManager(projectId); }
+    function canManageStructure(projectId) { return canConfigureInternal(projectId) || isSupervisor(projectId); }
+    function validInternalWeight(data) {
+      return !('weight' in data) || (data.weight is number && data.weight > 0 && data.weight <= 100);
+    }
+    function validActivityHierarchy(data) {
+      return data.projectId is string && data.objectiveId is string
+        && getAfter(/databases/$(database)/documents/project_objectives/$(data.objectiveId)).data.projectId == data.projectId;
+    }
+    function validTaskHierarchy(data) {
+      return data.projectId is string && data.objectiveId is string && data.activityId is string
+        && getAfter(/databases/$(database)/documents/project_activities/$(data.activityId)).data.projectId == data.projectId
+        && getAfter(/databases/$(database)/documents/project_activities/$(data.activityId)).data.objectiveId == data.objectiveId
+        && getAfter(/databases/$(database)/documents/project_objectives/$(data.objectiveId)).data.projectId == data.projectId;
+    }
+    function validTaskSchedule(data) {
+      return data.dueDate is timestamp
+        && (!('scheduledStart' in data) || data.scheduledStart == null || data.scheduledStart is timestamp)
+        && (!('scheduledEnd' in data) || data.scheduledEnd == null || data.scheduledEnd is timestamp)
+        && (!('scheduledStart' in data) || !('scheduledEnd' in data)
+          || data.scheduledStart == null || data.scheduledEnd == null
+          || data.scheduledEnd >= data.scheduledStart)
+        && (!('scheduledStart' in data) || data.scheduledStart == null
+          || data.dueDate >= data.scheduledStart);
+    }
+    function validTaskValues(data) {
+      return data.keys().hasOnly([
+          'projectId', 'objectiveId', 'activityId', 'title', 'description',
+          'assignedUserIds', 'priority', 'status', 'dueDate',
+          'scheduledStart', 'scheduledEnd', 'completedAt', 'completedBy',
+          'progressPercentage', 'weight', 'objectivesCount', 'createdBy',
+          'createdAt', 'updatedAt'
+        ]) && data.keys().hasAll([
+          'projectId', 'objectiveId', 'activityId', 'title', 'description',
+          'assignedUserIds', 'priority', 'status', 'dueDate',
+          'scheduledStart', 'scheduledEnd', 'completedAt', 'completedBy',
+          'progressPercentage', 'objectivesCount', 'createdBy', 'createdAt',
+          'updatedAt'
+        ])
+        && data.projectId is string
+        && data.objectiveId is string
+        && data.activityId is string
+        && data.progressPercentage is number
+        && data.progressPercentage >= 0
+        && data.progressPercentage <= 100
+        && data.objectivesCount is int
+        && data.objectivesCount == 0
+        && data.completedAt == null
+        && data.completedBy == null
+        && data.createdAt == request.time
+        && data.updatedAt == request.time
+        && validTaskContent(data);
+    }
+    function validTaskContent(data) {
+      return data.title is string && data.title.size() > 0
+        && data.description is string && data.description.size() > 0
+        && data.assignedUserIds is list && data.assignedUserIds.size() > 0
+        && data.priority in ['high', 'medium', 'low']
+        && data.status in ['pending', 'in_progress', 'completed', 'cancelled']
+        && validTaskSchedule(data);
+    }
+    // Operational tasks are deliberately separate from `tasks`: they do not
+    // carry objective/activity IDs and their reviewer is the original assigner.
+    function operationalTask(taskId) { return get(/databases/$(database)/documents/operational_tasks/$(taskId)); }
+    function operationalTaskAfter(taskId) { return getAfter(/databases/$(database)/documents/operational_tasks/$(taskId)); }
+    function validOperationalSchedule(data) {
+      return (data.scheduledStart == null || data.scheduledStart is timestamp)
+        && (data.scheduledEnd == null || data.scheduledEnd is timestamp)
+        && (data.dueDate == null || data.dueDate is timestamp)
+        && (data.scheduledStart == null || data.scheduledEnd == null
+          || data.scheduledEnd >= data.scheduledStart);
+    }
+    function canAssignOperational(data) {
+      return signedIn()
+        && data.assignedBy == request.auth.uid
+        && data.assignedByRole == userData().role
+        && data.assignedTo is string
+        && data.assignedTo != request.auth.uid
+        && data.assignedToRole == get(/databases/$(database)/documents/users/$(data.assignedTo)).data.role
+        && get(/databases/$(database)/documents/users/$(data.assignedTo)).data.isActive == true
+        && ((hasRole('admin') && data.assignedToRole in ['manager', 'supervisor', 'worker'])
+          || (hasRole('manager') && data.assignedToRole in ['supervisor', 'worker'])
+          || (hasRole('supervisor') && data.assignedToRole == 'worker'));
+    }
+    function validOperationalProject(data) {
+      return data.projectId == null
+        || (data.projectId is string
+          && get(/databases/$(database)/documents/project_members/$(data.projectId + '_' + data.assignedTo)).data.isActive == true);
+    }
+    function validOperationalFields(data) {
+      return data.keys().hasAll([
+          'title', 'description', 'assignedBy', 'assignedByRole', 'assignedTo', 'assignedToRole',
+          'projectId', 'priority', 'status', 'scheduledStart', 'scheduledEnd', 'dueDate',
+          'requiresEvidence', 'evidence', 'completionDescription', 'submittedAt', 'reviewedBy',
+          'reviewedAt', 'reviewComment', 'createdAt', 'updatedAt'
+        ])
+        && data.title is string && data.title.size() > 0
+        && data.description is string && data.description.size() > 0
+        && data.assignedByRole in ['admin', 'manager', 'supervisor']
+        && data.assignedToRole in ['manager', 'supervisor', 'worker']
+        && data.priority in ['high', 'medium', 'low']
+        && data.status in ['pending', 'in_progress', 'pending_review', 'approved', 'rejected', 'cancelled']
+        && data.requiresEvidence is bool && data.evidence is list
+        && validOperationalSchedule(data) && validOperationalProject(data);
+    }
+    function isAssignedToTask(taskId) { return signedIn() && request.auth.uid in task(taskId).data.assignedUserIds; }
+    // A task is the immutable access boundary used by objective/report
+    // collection queries. This lets Firestore prove a supervisor query that
+    // is constrained by taskId without exposing other projects.
+    function isSupervisorForTask(taskId) {
+      return hasRole('supervisor')
+        && isSupervisor(task(taskId).data.projectId);
+    }
+    function threadRoot(threadId) {
+      return get(/databases/$(database)/documents/task_comments/$(threadId));
+    }
+    function taskComment(commentId) {
+      return get(/databases/$(database)/documents/task_comments/$(commentId));
+    }
+    function isThreadOwner(threadId) {
+      return threadRoot(threadId).data.authorId == request.auth.uid;
+    }
+    function commentFieldsAreValid(data) {
+      return data.keys().hasOnly([
+          'projectId', 'taskId', 'threadId', 'parentCommentId', 'authorId',
+          'authorRole', 'message', 'targetRole', 'type', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.projectId is string
+        && data.taskId is string
+        && data.threadId is string
+        && (data.parentCommentId == null || data.parentCommentId is string)
+        && data.authorId is string
+        && data.authorRole in ['admin', 'supervisor', 'worker']
+        && data.message is string
+        && data.message.size() > 0
+        && data.message.size() <= 2000
+        && data.targetRole in ['admin', 'supervisor', 'worker']
+        && data.type in ['question', 'comment', 'reply']
+        && data.status in ['open', 'answered', 'escalated', 'closed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && task(data.taskId).data.projectId == data.projectId;
+    }
+
+    match /users/{userId} {
+      // Needed to resolve active supervisors, clients and workers during assignment.
+      // A client only needs their own profile. This prevents the public client
+      // experience from discovering workers, managers or supervisors.
+      allow read: if signedIn() && (!hasRole('client') || request.auth.uid == userId);
+      allow update: if request.auth.uid == userId
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.isActive == resource.data.isActive
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow create, delete: if false;
+
+      // FCM tokens are per local installation. A signed-in user can never
+      // register, reactivate or inspect a device owned by another UID.
+      match /devices/{deviceId} {
+        allow read: if signedIn() && request.auth.uid == userId;
+        allow create: if signedIn() && request.auth.uid == userId
+          && request.resource.data.keys().hasOnly([
+            'token', 'platform', 'deviceId', 'isActive', 'createdAt',
+            'updatedAt', 'lastSeenAt'
+          ])
+          && request.resource.data.keys().hasAll([
+            'token', 'platform', 'deviceId', 'isActive', 'createdAt',
+            'updatedAt', 'lastSeenAt'
+          ])
+          && request.resource.data.token is string
+          && request.resource.data.token.size() > 0
+          && request.resource.data.platform is string
+          && request.resource.data.deviceId == deviceId
+          && request.resource.data.isActive == true
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.lastSeenAt == request.time;
+        allow update: if signedIn() && request.auth.uid == userId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'token', 'isActive', 'updatedAt', 'lastSeenAt'
+          ])
+          && request.resource.data.deviceId == resource.data.deviceId
+          && request.resource.data.platform == resource.data.platform
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.token is string
+          && request.resource.data.token.size() > 0
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.lastSeenAt == request.time;
+        allow delete: if false;
+      }
+    }
+
+    // A recipient can only read their own inbox and can only change the read
+    // receipt. Creation is deliberately restricted to active internal roles;
+    // event-specific writes remain centralized in repositories/services.
+    match /notifications/{notificationId} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow create: if signedIn()
+        && userData().isActive == true
+        && (userData().role in ['admin', 'manager', 'supervisor']
+          || (hasRole('worker')
+            && request.resource.data.type == 'progressPendingSupervisor'
+            && request.resource.data.entityType == 'taskProgressReport'
+            && get(/databases/$(database)/documents/task_progress_reports/$(request.resource.data.entityId)).data.createdBy == request.auth.uid
+            && get(/databases/$(database)/documents/projects/$(request.resource.data.projectId)).data.supervisorId == request.resource.data.userId))
+        && request.resource.data.keys().hasAll([
+          'userId', 'type', 'title', 'message', 'entityType', 'entityId',
+          'isRead', 'createdAt', 'createdBySystem'
+        ])
+        && request.resource.data.userId is string
+        && request.resource.data.type in [
+          'taskAssigned', 'taskProgressSubmitted', 'taskProgressApproved',
+          'taskProgressRejected', 'progressPendingSupervisor',
+          'progressPendingManager', 'progressPendingAdmin',
+          'operationalTaskAssigned', 'operationalTaskSubmitted',
+          'operationalTaskApproved', 'operationalTaskRejected',
+          'clientProgressPublished', 'projectUpdated'
+        ]
+        && request.resource.data.entityType in [
+          'task', 'taskProgressReport', 'operationalTask', 'project',
+          'clientProjectStatus'
+        ]
+        && request.resource.data.title is string
+        && request.resource.data.message is string
+        && request.resource.data.entityId is string
+        && request.resource.data.isRead == false
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.createdBySystem == true;
+      allow update: if signedIn() && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['isRead', 'readAt'])
+        && request.resource.data.isRead == true
+        && request.resource.data.readAt == request.time;
+      allow delete: if false;
+    }
+
+    match /projects/{projectId} {
+      // La condición directa permite que Firestore demuestre que una consulta
+      // where('supervisorId', isEqualTo: request.auth.uid) es segura.
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.managerId == request.auth.uid)
+        || (signedIn() && resource.data.supervisorId == request.auth.uid)
+        || isWorker(projectId);
+      allow create: if isAdmin()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.managerId is string
+        && request.resource.data.supervisorId is string
+        && request.resource.data.clientIds is list
+        && request.resource.data.totalTasks >= 1;
+      allow update: if isAdmin()
+        || (isSupervisor(projectId)
+          // El supervisor conserva su asignación y no puede transferir la obra.
+          // No se depende de createdBy para permitir tareas en obras antiguas.
+          && request.resource.data.supervisorId == request.auth.uid
+          && request.resource.data.progressPercentage >= 0
+          && (request.resource.data.status != 'completed' || request.resource.data.progressPercentage == 100));
+      allow delete: if isAdmin();
+    }
+
+    match /project_members/{membershipId} {
+      allow read: if isAdmin() || resource.data.userId == request.auth.uid
+        || isManager(resource.data.projectId) || isSupervisor(resource.data.projectId);
+      allow create: if isAdmin()
+        || (isSupervisor(request.resource.data.projectId) && request.resource.data.projectRole == 'worker');
+      allow update, delete: if isAdmin()
+        || (isSupervisor(resource.data.projectId) && resource.data.projectRole == 'worker');
+    }
+
+    // Safe public projection. It contains only client-facing project identity,
+    // place and dates; membership remains exclusively in project_members.
+    match /client_projects/{projectId} {
+      allow read: if isAdmin() || isManager(projectId) || isClient(projectId);
+      allow create, update: if isAdmin()
+        && request.resource.data.projectId == projectId
+        && request.resource.data.keys().hasOnly([
+          'projectId', 'projectNumber', 'name', 'complexName', 'address',
+          'city', 'startDate', 'estimatedEndDate', 'status'
+        ])
+        && request.resource.data.projectNumber is string
+        && request.resource.data.name is string
+        && request.resource.data.complexName is string
+        && request.resource.data.address is string
+        && request.resource.data.city is string
+        && request.resource.data.startDate is timestamp
+        && request.resource.data.estimatedEndDate is timestamp
+        && request.resource.data.status in ['started', 'in_progress', 'completed'];
+      allow delete: if false;
+    }
+
+    // The value in this document is explicitly chosen by Admin and is not a
+    // derivative of project_internal_metrics or any internal task aggregate.
+    match /client_project_status/{projectId} {
+      allow read: if isAdmin() || isManager(projectId)
+        // A permitted get of a missing status lets Flutter render its friendly
+        // empty state. An existing unpublished document remains unreadable.
+        || (isClient(projectId)
+          && (!exists(/databases/$(database)/documents/client_project_status/$(projectId))
+            || resource.data.isPublished == true));
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly([
+          'projectId', 'progressPercentage', 'progressMessage', 'isPublished',
+          'publishedBy', 'publishedAt', 'updatedBy', 'updatedAt'
+        ])
+        && request.resource.data.projectId == projectId
+        && request.resource.data.progressPercentage is number
+        && request.resource.data.progressPercentage >= 0
+        && request.resource.data.progressPercentage <= 100
+        && (request.resource.data.progressMessage == null
+          || request.resource.data.progressMessage is string)
+        && request.resource.data.isPublished == true
+        && request.resource.data.publishedBy == request.auth.uid
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.publishedAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAdmin()
+        && request.resource.data.keys().hasOnly([
+          'projectId', 'progressPercentage', 'progressMessage', 'isPublished',
+          'publishedBy', 'publishedAt', 'updatedBy', 'updatedAt'
+        ])
+        && request.resource.data.projectId == resource.data.projectId
+        && request.resource.data.projectId == projectId
+        && request.resource.data.progressPercentage is number
+        && request.resource.data.progressPercentage >= 0
+        && request.resource.data.progressPercentage <= 100
+        && (request.resource.data.progressMessage == null
+          || request.resource.data.progressMessage is string)
+        && request.resource.data.isPublished == true
+        && request.resource.data.publishedBy == resource.data.publishedBy
+        && request.resource.data.publishedAt == resource.data.publishedAt
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Milestones deliberately duplicate only a completed activity's approved
+    // client text. Clients never read project_activities themselves.
+    match /client_project_milestones/{milestoneId} {
+      allow read: if isAdmin() || isManager(resource.data.projectId)
+        || (isClient(resource.data.projectId) && resource.data.isPublished == true);
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly([
+          'projectId', 'sourceActivityId', 'title', 'description', 'completedAt',
+          'order', 'isPublished', 'publishedBy', 'publishedAt', 'updatedAt'
+        ])
+        && request.resource.data.sourceActivityId == milestoneId
+        && request.resource.data.projectId is string
+        && projectActivity(milestoneId).data.projectId == request.resource.data.projectId
+        && projectActivity(milestoneId).data.status == 'completed'
+        && request.resource.data.title is string
+        && (request.resource.data.description == null || request.resource.data.description is string)
+        && request.resource.data.order is int
+        && request.resource.data.isPublished is bool
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAdmin()
+        && request.resource.data.keys().hasOnly([
+          'projectId', 'sourceActivityId', 'title', 'description', 'completedAt',
+          'order', 'isPublished', 'publishedBy', 'publishedAt', 'updatedAt'
+        ])
+        && request.resource.data.projectId == resource.data.projectId
+        && request.resource.data.sourceActivityId == resource.data.sourceActivityId
+        && request.resource.data.sourceActivityId == milestoneId
+        && projectActivity(milestoneId).data.projectId == resource.data.projectId
+        && projectActivity(milestoneId).data.status == 'completed'
+        && request.resource.data.title is string
+        && (request.resource.data.description == null || request.resource.data.description is string)
+        && request.resource.data.order is int
+        && request.resource.data.isPublished is bool
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Client-safe media projection. Source report/task/path information is
+    // intentionally absent; it lives in the admin-only audit collection below.
+    match /client_project_media/{mediaId} {
+      allow read: if isAdmin() || isManager(resource.data.projectId)
+        || (isClient(resource.data.projectId) && resource.data.isPublished == true);
+      // Publishing is performed only by the Admin SDK callable Function.
+      allow create, delete: if false;
+      allow update: if isAdmin()
+        && request.resource.data.keys().hasOnly([
+          'projectId', 'publishedStoragePath', 'title', 'description', 'order',
+          'isPublished', 'publishedBy', 'publishedAt', 'updatedAt'
+        ])
+        && request.resource.data.projectId == resource.data.projectId
+        && request.resource.data.publishedStoragePath == resource.data.publishedStoragePath
+        && request.resource.data.publishedBy == resource.data.publishedBy
+        && request.resource.data.publishedAt == resource.data.publishedAt
+        && (request.resource.data.title == null || request.resource.data.title is string)
+        && (request.resource.data.description == null || request.resource.data.description is string)
+        && request.resource.data.order is int && request.resource.data.order >= 0
+        && request.resource.data.isPublished is bool
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    // Never readable by clients: this preserves internal-evidence provenance
+    // while client_project_media remains a genuinely safe projection.
+    match /client_project_media_audit/{mediaId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Global catalogue. Gestores and supervisores can use only active entries;
+    // inactive templates stay available to admins for edit/reactivation and
+    // existing references.
+    match /activity_templates/{templateId} {
+      allow read: if isAdmin()
+        || ((hasRole('manager') || hasRole('supervisor'))
+          && resource.data.isActive == true);
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasAll([
+          'name', 'description', 'category', 'order', 'isActive', 'createdBy',
+          'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.description is string
+        && (request.resource.data.category == null
+          || request.resource.data.category is string)
+        && request.resource.data.order is int
+        && request.resource.data.order >= 0
+        && request.resource.data.isActive is bool
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isAdmin()
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.description is string
+        && (request.resource.data.category == null
+          || request.resource.data.category is string)
+        && request.resource.data.order is int
+        && request.resource.data.order >= 0
+        && request.resource.data.isActive is bool
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /project_objectives/{objectiveId} {
+      allow read: if canReadStructure(resource.data.projectId);
+      allow create: if canManageStructure(request.resource.data.projectId)
+        && request.resource.data.projectId is string
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.status == 'pending'
+        && request.resource.data.progressPercentage == 0
+        && validInternalWeight(request.resource.data)
+        && (canConfigureInternal(request.resource.data.projectId) || !('weight' in request.resource.data))
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if canManageStructure(resource.data.projectId)
+        && request.resource.data.projectId == resource.data.projectId
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.progressPercentage >= 0
+        && request.resource.data.progressPercentage <= 100
+        && validInternalWeight(request.resource.data)
+        && (canConfigureInternal(resource.data.projectId) || request.resource.data.weight == resource.data.weight);
+      allow delete: if canManageStructure(resource.data.projectId);
+    }
+
+    match /project_activities/{activityId} {
+      allow read: if canReadStructure(resource.data.projectId);
+      allow create: if canManageStructure(request.resource.data.projectId)
+        && validActivityHierarchy(request.resource.data)
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.status == 'pending'
+        && request.resource.data.progressPercentage == 0
+        && validInternalWeight(request.resource.data)
+        && (canConfigureInternal(request.resource.data.projectId) || !('weight' in request.resource.data))
+        && request.resource.data.isActive == true
+        && (request.resource.data.templateId == null
+          || (request.resource.data.templateId is string
+            && activityTemplate(request.resource.data.templateId).data.isActive == true))
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if canManageStructure(resource.data.projectId)
+        && validActivityHierarchy(request.resource.data)
+        && request.resource.data.projectId == resource.data.projectId
+        && request.resource.data.objectiveId == resource.data.objectiveId
+        && request.resource.data.createdBy == resource.data.createdBy;
+      allow delete: if canManageStructure(resource.data.projectId);
+    }
+
+    match /tasks/{taskId} {
+      allow read: if isAdmin() || isManager(resource.data.projectId) || isSupervisor(resource.data.projectId)
+        // Esta condición permite la consulta arrayContains de las tareas
+        // asignadas al trabajador. Las escrituras validan la membresía.
+        || (isWorker(resource.data.projectId)
+          && request.auth.uid in resource.data.assignedUserIds);
+      allow create: if canManageStructure(request.resource.data.projectId)
+        && validTaskHierarchy(request.resource.data)
+        && validTaskValues(request.resource.data)
+        && validInternalWeight(request.resource.data)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.objectivesCount == 0
+        && request.resource.data.progressPercentage == 0;
+      allow update: if canManageStructure(resource.data.projectId)
+        && request.resource.data.projectId == resource.data.projectId
+        && request.resource.data.createdBy == resource.data.createdBy
+        && validTaskSchedule(request.resource.data)
+        && validTaskContent(request.resource.data)
+        && validInternalWeight(request.resource.data)
+        && (!('activityId' in resource.data)
+          || (validTaskHierarchy(request.resource.data)
+            && request.resource.data.activityId == resource.data.activityId
+            && request.resource.data.objectiveId == resource.data.objectiveId))
+        // Sprint 2 tasks can lack these aggregate fields until their first
+        // objective is configured; they remain readable and editable.
+        && (!('progressPercentage' in request.resource.data)
+          || (request.resource.data.progressPercentage >= 0
+            && request.resource.data.progressPercentage <= 100))
+        && (!('objectivesCount' in request.resource.data)
+          || request.resource.data.objectivesCount >= 0)
+        && (request.resource.data.status != 'completed'
+          || ('activityId' in request.resource.data)
+          || ('progressPercentage' in request.resource.data
+            && request.resource.data.progressPercentage == 100));
+      allow delete: if isAdmin();
+    }
+
+    // Private administrative aggregate. Clients never receive this document,
+    // so `internalProgressPercentage` is not merely hidden by Flutter.
+    match /project_internal_metrics/{projectId} {
+      allow read: if isAdmin() || isManager(projectId);
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // Financial data is not embedded in projects because clients and
+    // operational roles may read a project. The document ID is the project ID
+    // to enforce the one-to-one relationship without a query.
+    match /project_financials/{projectId} {
+      allow read: if isAdmin() || isManager(projectId);
+      allow create: if (isAdmin() || isManager(projectId))
+        && exists(/databases/$(database)/documents/projects/$(projectId))
+        && request.resource.data.keys().hasOnly([
+          'projectId', 'internalBudgetAmount', 'clientBudgetAmount',
+          'currency', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && request.resource.data.projectId == projectId
+        && (request.resource.data.internalBudgetAmount == null
+          || (request.resource.data.internalBudgetAmount is number
+            && request.resource.data.internalBudgetAmount >= 0))
+        && (request.resource.data.clientBudgetAmount == null
+          || (request.resource.data.clientBudgetAmount is number
+            && request.resource.data.clientBudgetAmount >= 0))
+        && request.resource.data.currency == 'COP'
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if (isAdmin() || isManager(projectId))
+        && request.resource.data.keys().hasOnly([
+          'projectId', 'internalBudgetAmount', 'clientBudgetAmount',
+          'currency', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'
+        ])
+        && request.resource.data.projectId == resource.data.projectId
+        && request.resource.data.projectId == projectId
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt
+        && (request.resource.data.internalBudgetAmount == null
+          || (request.resource.data.internalBudgetAmount is number
+            && request.resource.data.internalBudgetAmount >= 0))
+        && (request.resource.data.clientBudgetAmount == null
+          || (request.resource.data.clientBudgetAmount is number
+            && request.resource.data.clientBudgetAmount >= 0))
+        && request.resource.data.currency == 'COP'
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /task_objectives/{objectiveId} {
+      // Workers and clients are read-only. A worker only sees objectives for a
+      // task assigned to them; supervisors are limited to their own projects.
+      allow read: if isAdmin() || isManager(resource.data.projectId)
+        || isSupervisor(resource.data.projectId)
+        || isSupervisorForTask(resource.data.taskId)
+        || isAssignedToTask(resource.data.taskId);
+      allow create: if (isAdmin()
+          || isSupervisor(request.resource.data.projectId))
+        && request.resource.data.projectId is string
+        && request.resource.data.taskId is string
+        && request.resource.data.title is string
+        && request.resource.data.weight > 0
+        && request.resource.data.weight <= 100
+        && request.resource.data.progressPercentage == 0
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.completedBy == null
+        && request.resource.data.completedAt == null;
+      allow update: if (isAdmin() || isSupervisor(resource.data.projectId))
+        && request.resource.data.projectId == resource.data.projectId
+        && request.resource.data.taskId == resource.data.taskId
+        && request.resource.data.weight > 0
+        && request.resource.data.weight <= 100
+        && request.resource.data.progressPercentage >= 0
+        && request.resource.data.progressPercentage <= 100
+        && ((request.resource.data.progressPercentage == 0
+            && request.resource.data.status == 'pending')
+          || (request.resource.data.progressPercentage > 0
+            && request.resource.data.progressPercentage < 100
+            && request.resource.data.status == 'in_progress')
+          || (request.resource.data.progressPercentage == 100
+            && request.resource.data.status == 'completed'))
+        && ((request.resource.data.progressPercentage == 100
+            && request.resource.data.completedBy is string
+            && request.resource.data.completedAt is timestamp)
+          || (request.resource.data.progressPercentage < 100
+            && request.resource.data.completedBy == null
+            && request.resource.data.completedAt == null));
+      // Sprint 3 uses physical deletion because objectives have no references
+      // yet. Later progress-report HUs must replace this with soft deletion.
+      allow delete: if isAdmin() || isSupervisor(resource.data.projectId);
+    }
+
+    match /task_progress_reports/{reportId} {
+      // Los reportes son evidencia interna: nunca se exponen a clientes.
+      allow read: if isAdmin()
+        || isManager(resource.data.projectId)
+        || isSupervisor(resource.data.projectId)
+        || isSupervisorForTask(resource.data.taskId)
+        || (hasRole('worker') && resource.data.createdBy == request.auth.uid);
+      allow create: if hasRole('worker')
+        && request.resource.data.keys().hasAll([
+          'projectId', 'taskId', 'objectiveId', 'createdBy', 'description', 'workDate',
+          'status', 'photos', 'photoCount', 'createdAt', 'updatedAt',
+          'approvalHistory', 'rejectedByRole', 'rejectedBy', 'rejectedAt',
+          'rejectionComment', 'returnToRole', 'appliedObjectiveProgress'
+        ])
+        && request.resource.data.projectId is string
+        && request.resource.data.taskId is string
+        && request.resource.data.objectiveId is string
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.description is string
+        && request.resource.data.description.size() > 0
+        && request.resource.data.description.size() <= 2000
+        && request.resource.data.workDate is timestamp
+        && request.resource.data.workDate <= request.time
+        && request.resource.data.status == 'pending_supervisor'
+        && request.resource.data.approvalHistory.size() == 0
+        && request.resource.data.rejectedByRole == null
+        && request.resource.data.rejectedBy == null
+        && request.resource.data.rejectedAt == null
+        && request.resource.data.rejectionComment == null
+        && request.resource.data.returnToRole == null
+        && request.resource.data.appliedObjectiveProgress == null
+        && request.resource.data.photos is list
+        && request.resource.data.photos.size() >= 1
+        && request.resource.data.photos.size() <= 5
+        && request.resource.data.photoCount is int
+        && request.resource.data.photoCount == request.resource.data.photos.size()
+        && task(request.resource.data.taskId).data.projectId == request.resource.data.projectId
+        && ((task(request.resource.data.taskId).data.activityId is string
+              && request.resource.data.objectiveId == task(request.resource.data.taskId).data.objectiveId)
+          || (objective(request.resource.data.objectiveId).data.projectId == request.resource.data.projectId
+              && objective(request.resource.data.objectiveId).data.taskId == request.resource.data.taskId
+              && objective(request.resource.data.objectiveId).data.status != 'completed'))
+        && request.auth.uid in task(request.resource.data.taskId).data.assignedUserIds
+        && task(request.resource.data.taskId).data.status != 'cancelled'
+        && task(request.resource.data.taskId).data.status != 'completed'
+        && isWorker(request.resource.data.projectId);
+      allow update: if (isAdmin() || isManager(resource.data.projectId) || isSupervisor(resource.data.projectId))
+        && request.resource.data.projectId == resource.data.projectId
+        && request.resource.data.taskId == resource.data.taskId
+        && request.resource.data.objectiveId == resource.data.objectiveId
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.description == resource.data.description
+        && request.resource.data.workDate == resource.data.workDate
+        && request.resource.data.photos == resource.data.photos
+        && request.resource.data.photoCount == resource.data.photoCount
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt is timestamp
+        && (!isSupervisor(resource.data.projectId)
+          || request.resource.data.appliedObjectiveProgress == resource.data.appliedObjectiveProgress)
+        && (!isManager(resource.data.projectId)
+          || request.resource.data.appliedObjectiveProgress == resource.data.appliedObjectiveProgress)
+        && request.resource.data.approvalHistory is map
+        && ((isSupervisor(resource.data.projectId)
+              && request.resource.data.approvalHistory.diff(resource.data.approvalHistory)
+                .affectedKeys().hasOnly(['supervisor']))
+          || (isManager(resource.data.projectId)
+              && request.resource.data.approvalHistory.diff(resource.data.approvalHistory)
+                .affectedKeys().hasOnly(['manager']))
+          || (isAdmin()
+              && request.resource.data.approvalHistory.diff(resource.data.approvalHistory)
+                .affectedKeys().hasOnly(['admin'])))
+        && request.resource.data.updatedAt is timestamp
+        && ((isSupervisor(resource.data.projectId)
+              && request.resource.data.approvalHistory.supervisor.role == 'supervisor'
+              && request.resource.data.approvalHistory.supervisor.userId == request.auth.uid
+              && request.resource.data.approvalHistory.supervisor.action in ['approved', 'rejected']
+              && request.resource.data.approvalHistory.supervisor.createdAt is timestamp)
+          || (isManager(resource.data.projectId)
+              && request.resource.data.approvalHistory.manager.role == 'manager'
+              && request.resource.data.approvalHistory.manager.userId == request.auth.uid
+              && request.resource.data.approvalHistory.manager.action in ['approved', 'rejected']
+              && request.resource.data.approvalHistory.manager.createdAt is timestamp)
+          || (isAdmin()
+              && request.resource.data.approvalHistory.admin.role == 'admin'
+              && request.resource.data.approvalHistory.admin.userId == request.auth.uid
+              && request.resource.data.approvalHistory.admin.action in ['approved', 'rejected']
+              && request.resource.data.approvalHistory.admin.createdAt is timestamp))
+        && ((isSupervisor(resource.data.projectId)
+              && resource.data.status == 'pending_supervisor'
+              && request.resource.data.status == 'pending_manager')
+          || (isManager(resource.data.projectId)
+              && resource.data.status == 'pending_manager'
+              && request.resource.data.status == 'pending_admin')
+          || (isAdmin()
+              && resource.data.status == 'pending_admin'
+              && request.resource.data.status == 'approved')
+          || ((isSupervisor(resource.data.projectId)
+                && resource.data.status == 'pending_supervisor'
+                && request.resource.data.returnToRole == 'worker')
+              || (isManager(resource.data.projectId)
+                && resource.data.status == 'pending_manager'
+                && request.resource.data.returnToRole == 'supervisor')
+              || (isAdmin()
+                && resource.data.status == 'pending_admin'
+                && request.resource.data.returnToRole == 'manager'))
+            && request.resource.data.status == 'rejected'
+            && request.resource.data.rejectedBy == request.auth.uid
+            && request.resource.data.rejectedAt is timestamp
+            && request.resource.data.rejectionComment is string
+            && request.resource.data.rejectionComment.size() > 0);
+      allow delete: if false;
+    }
+
+    match /operational_tasks/{taskId} {
+      // Operational work is private to its assigner/responsible. Admin access
+      // remains available for the existing general administration model.
+      allow read: if isAdmin() || (signedIn()
+        && (resource.data.assignedBy == request.auth.uid || resource.data.assignedTo == request.auth.uid));
+      allow create: if canAssignOperational(request.resource.data)
+        && validOperationalFields(request.resource.data)
+        && request.resource.data.status == 'pending'
+        && request.resource.data.evidence.size() == 0
+        && request.resource.data.completionDescription == null
+        && request.resource.data.submittedAt == null
+        && request.resource.data.reviewedBy == null
+        && request.resource.data.reviewedAt == null
+        && request.resource.data.reviewComment == null
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if validOperationalFields(request.resource.data)
+        && request.resource.data.title == resource.data.title
+        && request.resource.data.description == resource.data.description
+        && request.resource.data.assignedBy == resource.data.assignedBy
+        && request.resource.data.assignedByRole == resource.data.assignedByRole
+        && request.resource.data.assignedTo == resource.data.assignedTo
+        && request.resource.data.assignedToRole == resource.data.assignedToRole
+        && request.resource.data.projectId == resource.data.projectId
+        && request.resource.data.priority == resource.data.priority
+        && request.resource.data.requiresEvidence == resource.data.requiresEvidence
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && (
+          // The responsible user starts the work.
+          (request.auth.uid == resource.data.assignedTo
+            && resource.data.status == 'pending'
+            && request.resource.data.status == 'in_progress'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']))
+          // Submission and resubmission are the only responsible-user writes
+          // that can change result/evidence. Existing evidence is immutable
+          // from the client perspective because no removal path is allowed.
+          || (request.auth.uid == resource.data.assignedTo
+            && resource.data.status in ['pending', 'in_progress', 'rejected']
+            && request.resource.data.status == 'pending_review'
+            && request.resource.data.completionDescription is string
+            && request.resource.data.completionDescription.size() > 0
+            && (!resource.data.requiresEvidence || request.resource.data.evidence.size() > 0)
+            && request.resource.data.submittedAt is timestamp
+            && request.resource.data.reviewedBy == null
+            && request.resource.data.reviewedAt == null
+            && request.resource.data.reviewComment == null
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'completionDescription', 'evidence', 'submittedAt',
+              'reviewedBy', 'reviewedAt', 'reviewComment', 'updatedAt'
+            ]))
+          // Only the exact assigner reviews; another admin cannot review it.
+          || (request.auth.uid == resource.data.assignedBy
+            && resource.data.status == 'pending_review'
+            && request.resource.data.status in ['approved', 'rejected']
+            && request.resource.data.reviewedBy == request.auth.uid
+            && request.resource.data.reviewedAt is timestamp
+            && ((request.resource.data.status == 'rejected'
+                  && request.resource.data.reviewComment is string
+                  && request.resource.data.reviewComment.size() > 0)
+              || request.resource.data.status == 'approved')
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'reviewedBy', 'reviewedAt', 'reviewComment', 'updatedAt'
+            ]))
+          || (request.auth.uid == resource.data.assignedBy
+            && resource.data.status != 'approved'
+            && resource.data.status != 'cancelled'
+            && request.resource.data.status == 'cancelled'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if false;
+
+      match /history/{eventId} {
+        allow read: if isAdmin() || (signedIn()
+          && (operationalTask(taskId).data.assignedBy == request.auth.uid
+            || operationalTask(taskId).data.assignedTo == request.auth.uid));
+        // Entries are append-only. The task transaction and this document are
+        // committed together; role/identity cannot be forged in the event.
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['action', 'userId', 'userRole', 'comment', 'createdAt'])
+          && request.resource.data.action in ['created', 'started', 'submitted', 'resubmitted', 'approved', 'rejected', 'cancelled']
+          && request.resource.data.userId == request.auth.uid
+          && request.resource.data.userRole == userData().role
+          && (request.resource.data.comment == null || request.resource.data.comment is string)
+          && request.resource.data.createdAt == request.time
+          && (
+            (request.resource.data.action == 'created'
+              && !exists(/databases/$(database)/documents/operational_tasks/$(taskId))
+              && operationalTaskAfter(taskId).data.assignedBy == request.auth.uid
+              && operationalTaskAfter(taskId).data.status == 'pending')
+            || (request.resource.data.action == 'started'
+              && operationalTaskAfter(taskId).data.assignedTo == request.auth.uid
+              && operationalTaskAfter(taskId).data.status == 'in_progress')
+            || (request.resource.data.action in ['submitted', 'resubmitted']
+              && operationalTaskAfter(taskId).data.assignedTo == request.auth.uid
+              && operationalTaskAfter(taskId).data.status == 'pending_review')
+            || (request.resource.data.action == 'approved'
+              && operationalTaskAfter(taskId).data.assignedBy == request.auth.uid
+              && operationalTaskAfter(taskId).data.status == 'approved')
+            || (request.resource.data.action == 'rejected'
+              && operationalTaskAfter(taskId).data.assignedBy == request.auth.uid
+              && operationalTaskAfter(taskId).data.status == 'rejected')
+            || (request.resource.data.action == 'cancelled'
+              && operationalTaskAfter(taskId).data.assignedBy == request.auth.uid
+              && operationalTaskAfter(taskId).data.status == 'cancelled')
+          );
+        allow update, delete: if false;
+      }
+    }
+
+    // These immutable entries complement (rather than replace) reports and
+    // comments. They retain before/after values after an objective changes.
+    match /task_activity_events/{eventId} {
+      allow read: if isAdmin()
+        || isManager(resource.data.projectId)
+        || isSupervisor(resource.data.projectId)
+        || (hasRole('worker') && isAssignedToTask(resource.data.taskId));
+      allow create: if request.resource.data.keys().hasAll([
+          'projectId', 'taskId', 'kind', 'actorId', 'actorName', 'actorRole',
+          'message', 'photos', 'createdAt'
+        ])
+        && request.resource.data.projectId is string
+        && request.resource.data.taskId is string
+        && request.resource.data.actorId == request.auth.uid
+        && request.resource.data.actorName is string
+        && request.resource.data.actorRole is string
+        && request.resource.data.message is string
+        && request.resource.data.photos is list
+        && request.resource.data.createdAt == request.time
+        && task(request.resource.data.taskId).data.projectId == request.resource.data.projectId
+        && (
+          (hasRole('worker') && request.resource.data.kind == 'report_submitted'
+            && request.auth.uid in task(request.resource.data.taskId).data.assignedUserIds)
+          || ((isAdmin() || isManager(request.resource.data.projectId) || isSupervisor(request.resource.data.projectId))
+            && request.resource.data.kind in ['report_approved', 'report_rejected'])
+          || (hasRole('worker')
+            && request.resource.data.kind in ['question', 'comment', 'reply']
+            && isAssignedToTask(request.resource.data.taskId))
+          || (isSupervisor(request.resource.data.projectId)
+            && request.resource.data.kind in ['comment', 'reply', 'escalated'])
+          || (isAdmin() && request.resource.data.kind == 'reply')
+        );
+      allow update, delete: if false;
+    }
+
+    match /task_comments/{commentId} {
+      // Clientes nunca participan. Los workers leen solo los hilos que ellos
+      // iniciaron; el threadId del comentario raÃ­z es tambiÃ©n su document ID.
+      allow read: if isAdmin()
+        || (task(resource.data.taskId).data.projectId == resource.data.projectId
+          && isSupervisor(resource.data.projectId))
+        || (hasRole('worker')
+          && task(resource.data.taskId).data.projectId == resource.data.projectId
+          && isAssignedToTask(resource.data.taskId)
+          && isThreadOwner(resource.data.threadId));
+
+      // Una entrada raÃ­z solo puede abrirse en una tarea existente y con el
+      // destinatario jerÃ¡rquico correcto: worker -> supervisor, supervisor -> admin.
+      allow create: if commentFieldsAreValid(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.authorId == request.auth.uid
+        && (
+          (request.resource.data.parentCommentId == null
+            && request.resource.data.threadId == commentId
+            && request.resource.data.status == 'open'
+            && request.resource.data.type in ['question', 'comment']
+            && (
+              (hasRole('worker')
+                && request.resource.data.authorRole == 'worker'
+                && request.resource.data.targetRole == 'supervisor'
+                && isWorker(request.resource.data.projectId)
+                && isAssignedToTask(request.resource.data.taskId))
+              || (isSupervisor(request.resource.data.projectId)
+                && request.resource.data.authorRole == 'supervisor'
+                && request.resource.data.targetRole == 'admin')
+            ))
+          ||
+          // Respuestas y el evento de escalamiento siempre conservan proyecto,
+          // tarea e hilo de la entrada raÃ­z; no se crean conversaciones paralelas.
+          (request.resource.data.parentCommentId is string
+            && request.resource.data.threadId == threadRoot(request.resource.data.threadId).data.threadId
+            && taskComment(request.resource.data.parentCommentId).data.threadId == request.resource.data.threadId
+            && taskComment(request.resource.data.parentCommentId).data.projectId == request.resource.data.projectId
+            && taskComment(request.resource.data.parentCommentId).data.taskId == request.resource.data.taskId
+            && threadRoot(request.resource.data.threadId).data.projectId == request.resource.data.projectId
+            && threadRoot(request.resource.data.threadId).data.taskId == request.resource.data.taskId
+            && threadRoot(request.resource.data.threadId).data.status != 'closed'
+            && (
+              (hasRole('worker')
+                && request.resource.data.authorRole == 'worker'
+                && request.resource.data.targetRole == 'supervisor'
+                && request.resource.data.type == 'reply'
+                && request.resource.data.status == threadRoot(request.resource.data.threadId).data.status
+                && isWorker(request.resource.data.projectId)
+                && isAssignedToTask(request.resource.data.taskId)
+                && isThreadOwner(request.resource.data.threadId))
+              || (isSupervisor(request.resource.data.projectId)
+                && request.resource.data.authorRole == 'supervisor'
+                && (
+                  (request.resource.data.type == 'reply'
+                    && request.resource.data.targetRole in ['worker', 'admin']
+                    && request.resource.data.status == threadRoot(request.resource.data.threadId).data.status)
+                  || (request.resource.data.type == 'comment'
+                    && request.resource.data.targetRole == 'admin'
+                    && request.resource.data.status == 'escalated'
+                    && threadRoot(request.resource.data.threadId).data.targetRole == 'supervisor')
+                ))
+              || (isAdmin()
+                && request.resource.data.authorRole == 'admin'
+                && request.resource.data.type == 'reply'
+                && request.resource.data.targetRole in ['worker', 'supervisor']
+                && request.resource.data.status in [
+                  threadRoot(request.resource.data.threadId).data.status, 'answered'
+                ])
+            ))
+        );
+
+      // El mensaje y la auditorÃ­a son inmutables. Solo el comentario raÃ­z
+      // recibe cambios de estado/destinatario controlados por supervisor/admin.
+      allow update: if resource.data.parentCommentId == null
+        && resource.data.status != 'closed'
+        && commentFieldsAreValid(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['targetRole', 'status', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.projectId == resource.data.projectId
+        && request.resource.data.taskId == resource.data.taskId
+        && request.resource.data.threadId == resource.data.threadId
+        && request.resource.data.authorId == resource.data.authorId
+        && request.resource.data.authorRole == resource.data.authorRole
+        && request.resource.data.message == resource.data.message
+        && request.resource.data.type == resource.data.type
+        && request.resource.data.parentCommentId == resource.data.parentCommentId
+        && (
+          (isSupervisor(resource.data.projectId)
+            && (
+              (resource.data.targetRole == 'supervisor'
+                && request.resource.data.targetRole == 'supervisor'
+                && request.resource.data.status in ['answered', 'closed'])
+              || (resource.data.targetRole == 'supervisor'
+                && request.resource.data.targetRole == 'admin'
+                && request.resource.data.status == 'escalated')
+              || (request.resource.data.targetRole == resource.data.targetRole
+                && request.resource.data.status == 'closed')
+            ))
+          || (isAdmin()
+            && request.resource.data.targetRole == resource.data.targetRole
+            && request.resource.data.status in ['answered', 'closed'])
+        );
+      allow delete: if false;
+    }
+
+    // Consolidated project audit trail. Entries are append-only; the allowed
+    // actor is always the authenticated user and readers are restricted to
+    // Admin or the manager assigned to the project.
+    match /project_timeline_events/{eventId} {
+      allow read: if isAdmin() || isManager(resource.data.projectId);
+      allow create: if request.resource.data.keys().hasAll([
+          'projectId', 'type', 'actorId', 'actorRole', 'actorDisplayName',
+          'title', 'description', 'entityType', 'entityId', 'createdAt',
+          'metadata', 'visibility', 'systemGenerated'
+        ])
+        && request.resource.data.projectId is string
+        && request.resource.data.type is string
+        && request.resource.data.actorId == request.auth.uid
+        && request.resource.data.actorRole in ['admin', 'manager', 'supervisor', 'worker']
+        && request.resource.data.actorRole == userData().role
+        && request.resource.data.actorDisplayName is string
+        && request.resource.data.title is string
+        && request.resource.data.description is string
+        && request.resource.data.entityType is string
+        && request.resource.data.entityId is string
+        && request.resource.data.metadata is map
+        && request.resource.data.visibility in ['admin_manager', 'admin_only']
+        && request.resource.data.systemGenerated == false
+        && request.resource.data.createdAt == request.time
+        && (
+          isAdmin()
+          || isManager(request.resource.data.projectId)
+          || isSupervisor(request.resource.data.projectId)
+          || (hasRole('worker')
+            && request.resource.data.type == 'progressSubmitted'
+            && request.resource.data.metadata.taskId is string
+            && request.auth.uid in task(request.resource.data.metadata.taskId).data.assignedUserIds)
+          || (hasRole('worker')
+            && request.resource.data.type == 'operationalTaskSubmitted'
+            && operationalTask(request.resource.data.entityId).data.assignedTo == request.auth.uid)
+        );
+      allow update, delete: if false;
+    }
+  }
+}

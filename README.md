@@ -1,0 +1,564 @@
+# JJP Ingeniería — Sprint 3 · HU 3.2
+
+Aplicación Flutter para gestión de obras con autenticación, roles, proyectos,
+tareas y persistencia real en Cloud Firestore. Este Sprint incorpora objetivos
+ponderados y la HU 3.2 de reportes de avance internos con fotografías en
+Firebase Storage. No incluye revisión de avances, comentarios, notificaciones
+ni chat.
+
+## HU 3.6.1: nueva jerarquía de obra
+
+Las obras nuevas usan **Obra → Objetivo → Actividad → Tarea**.
+
+- `project_objectives/{objectiveId}` guarda `projectId`, título, descripción,
+  orden, estado, porcentaje preparado para cálculo futuro y auditoría.
+- `project_activities/{activityId}` guarda `projectId`, `objectiveId`, título,
+  descripción, orden, estado, porcentaje preparado, `templateId` nullable e
+  `isActive`.
+- Toda tarea nueva contiene `projectId`, `objectiveId` y `activityId`. La app
+  y las reglas comprueban que los tres documentos pertenecen a la misma obra.
+
+Al crear una obra se solicita, como mínimo, un objetivo, una actividad y una
+tarea. La navegación es `/projects/{projectId}/objectives/{objectiveId}` y
+después `/activities/{activityId}`. Admin crea la estructura; supervisor la
+administra solo en sus obras; worker solo puede leer la estructura relevante;
+client no ve su detalle interno.
+
+### Compatibilidad
+
+`task_objectives` es la estructura **legacy**: no se borra, renombra, migra ni
+se mezcla con `project_objectives`. Las tareas antiguas sin `activityId`, sus
+objetivos ponderados y `task_progress_reports` siguen disponibles. Los reportes
+existentes siguen ligados a `taskId` y al `objectiveId` legacy. Las tareas
+nuevas no crean `task_objectives`; el cálculo de porcentaje Tarea → Actividad
+→ Objetivo → Obra queda para una HU posterior.
+
+No hay migración automática. Para migrar datos se deben crear primero los
+nuevos objetivos/actividades y enlazar cada tarea tras revisar su jerarquía.
+Despliega reglas e índices con:
+
+```bash
+firebase deploy --only firestore:rules,firestore:indexes
+``` 
+
+Validación manual: como admin cree una obra con “Entregar cocina terminada” →
+“Instalación hidráulica” → “Instalar punto de agua”; confirme las tres
+colecciones e IDs relacionados, reinicie la app y navegue la cadena completa.
+
+## HU 3.6.2: catálogo de actividades estándar
+
+`activity_templates/{templateId}` es el catálogo global que gestiona el rol
+**admin**. Cada plantilla persiste `name`, `description`, `category` opcional,
+`order`, `isActive`, `createdBy` y timestamps de servidor. No se hardcodea una
+lista ni se eliminan documentos: una plantilla inactiva conserva sus referencias
+históricas y deja de estar disponible para nuevas actividades.
+
+El administrador abre **Catálogo** desde la navegación para crear, editar,
+activar o desactivar actividades estándar. Al agregar una actividad a un
+objetivo, admin y supervisor pueden seleccionar varias plantillas activas o
+crear una actividad personalizada. Las plantillas producen copias independientes
+en `project_activities`: estas guardan `templateId` con el ID de origen. Las
+personalizadas guardan `templateId: null`. Editar o desactivar una plantilla no
+modifica actividades existentes; además, una plantilla no se puede añadir dos
+veces al mismo objetivo.
+
+Las reglas permiten administrar `activity_templates` solo al admin. El
+supervisor solo puede consultar plantillas activas y no tiene escritura; worker
+y client no tienen acceso. Las reglas también comprueban que una actividad con
+`templateId` se cree desde una plantilla activa. `firestore.indexes.json`
+declara el índice de `isActive + order` para el selector.
+
+Validación manual: cree tres plantillas como admin, abra un objetivo y agregue
+varias desde el catálogo. Confirme los documentos de `project_activities` y sus
+`templateId`; cree una actividad personalizada y confirme `templateId: null`.
+Renombre una plantilla y verifique que la copia mantiene el título anterior;
+desactívela y confirme que ya no aparece en el selector. Despliegue con:
+
+```bash
+firebase deploy --only firestore:rules,firestore:indexes
+```
+
+## HU 3.6.3: tareas dentro de actividades y preparación para calendario
+
+Las tareas nuevas se crean únicamente desde el detalle de una actividad. El
+formulario hereda `projectId`, `objectiveId` y `activityId`; esos IDs no se
+pueden cambiar durante la edición. `tasks/{taskId}` conserva además de la
+auditoría/evidencias existentes: `title`, `description`, `assignedUserIds`,
+`priority`, `status`, `dueDate`, `scheduledStart`, `scheduledEnd`,
+`completedAt`, `completedBy`, `createdBy`, `createdAt` y `updatedAt`.
+
+`dueDate` es la fecha límite, mientras que `scheduledStart` y `scheduledEnd`
+son el horario opcional de ejecución para la futura agenda. Si ambos horarios
+existen, el fin no puede preceder al inicio; la fecha límite tampoco puede
+preceder al inicio. Ambos horarios se guardan como `Timestamp` nullable, por
+lo que las tareas existentes siguen siendo compatibles.
+
+El repositorio comprueba la jerarquía contra `project_objectives` y
+`project_activities` y verifica que cada responsable sea un usuario activo con
+rol `worker` y membresía activa en la obra. Admin administra todas las tareas,
+supervisor solo las de sus obras y worker solo consulta sus tareas asignadas;
+su detalle no muestra porcentajes administrativos. Las reglas replican la
+inmutabilidad de la jerarquía y validan fechas, estados, prioridades y los
+campos obligatorios de nuevas tareas.
+
+Las tareas legacy sin `objectiveId` o `activityId` no se eliminan ni reciben
+una relación inventada: se presentan como tareas heredadas y pueden asociarse
+manualmente en una HU/flujo administrativo posterior. Sus
+`task_progress_reports` siguen vinculados por `taskId`.
+
+Las consultas actuales por actividad, trabajador y obra se ordenan por fecha
+límite. `firestore.indexes.json` añade los índices de `activityId +
+scheduledStart` y `assignedUserIds array-contains + scheduledStart` para la
+posterior vista calendario, además de los índices por fecha límite existentes.
+
+Validación manual: como admin abra Obra → Objetivo → Actividad, seleccione
+**Agregar**, asigne uno o más trabajadores activos, programe inicio/fin y una
+fecha límite posterior; confirme en `tasks/{taskId}` los tres IDs, ambos
+horarios y `dueDate`. Reinicie y vuelva a abrir la tarea. Como worker asignado
+verifique que puede leerla sin editar ni ver porcentajes. Despliegue reglas e
+índices con `firebase deploy --only firestore:rules,firestore:indexes`.
+
+## HU 4.2: notificaciones push con Firebase Cloud Messaging
+
+`notifications/{notificationId}` sigue siendo el origen persistente de los
+avisos. FCM no se invoca desde Flutter con secretos: la Function
+`sendPushOnNotificationCreated` se activa al crear la notificación y entrega
+un aviso a cada dispositivo activo del destinatario.
+
+- Cada instalación registra `users/{uid}/devices/{installationId}` con token,
+  plataforma, ID local aleatorio, estado y timestamps. No se usa IMEI, MAC,
+  ubicación ni un token único por usuario. El token se registra tras login,
+  se actualiza con `onTokenRefresh` y se desactiva antes de cerrar sesión.
+- Android declara `POST_NOTIFICATIONS`, crea el canal de alta importancia
+  `general_notifications` y solicita permiso una sola vez. En foreground se
+  muestra solo un `SnackBar`, sin duplicar la bandeja interna de Firestore.
+- La Function busca devices activos, deduplica y envía en lotes de 500. Si FCM
+  devuelve un token inválido, lo desactiva; un fallo push nunca revierte el
+  evento de negocio ni la notificación interna.
+- El payload solo contiene `notificationId`, `entityType`, `entityId`,
+  `projectId` cuando existe y `notificationType`; no incluye presupuestos,
+  historiales, tokens o comentarios. Los clientes solo reciben actualizaciones
+  explícitamente publicadas (`clientProgressPublished` o `projectUpdated`).
+- Al tocar una push, Flutter recupera primero la notificación persistida del
+  usuario autenticado y reutiliza `NotificationNavigationService` para abrir
+  la ruta protegida. Sin sesión va a login y conserva el tap; si ya no existe
+  o no hay permiso, informa que la información no está disponible.
+
+Configuración/despliegue desde `mobile_app/`:
+
+```bash
+flutter pub get
+flutter analyze
+flutter test
+cd functions
+npm ci
+npm test
+cd ..
+firebase deploy --only firestore:rules
+firebase deploy --only functions
+```
+
+`firebase.json` ejecuta la compilación TypeScript antes de desplegar. La
+Function usa inicialmente `us-central1`; escoge una región distinta antes del
+primer despliegue si la infraestructura del proyecto lo requiere. Cloud
+Messaging debe estar habilitado para la app Android con el mismo application
+ID; nunca agregues Server Keys, service accounts ni secretos al cliente.
+
+## Modelo Firestore
+
+- `projects/{projectId}`: datos de obra, miembros, estado, contadores de
+  tareas y avance de obra.
+- `project_members/{projectId}_{userId}`: membresía activa y rol en la obra.
+- `tasks/{taskId}`: tarea, trabajadores asignados, prioridad, estado,
+  `progressPercentage` y `objectivesCount`.
+- `task_objectives/{objectiveId}`: `projectId`, `taskId`, `title`,
+  `description`, `weight`, `status` (`pending`, `in_progress`, `completed`),
+  `order`, `createdBy`, timestamps y datos de completado.
+- `users/{uid}`: perfil, rol y estado activo del Sprint 1.
+
+- `task_progress_reports/{reportId}`: evidencia enviada por un trabajador con
+  `projectId`, `taskId`, `objectiveId`, `createdBy`, `description`, `workDate`, `status`
+  (`submitted`), `photos`, `photoCount`, `createdAt` y `updatedAt`.
+
+## HU 3.2: reportes de avance
+
+Desde el detalle de una tarea asignada, un trabajador activo puede usar
+**Registrar avance**. La descripción es obligatoria (máximo 2000 caracteres),
+la fecha de trabajo no puede ser futura y se deben adjuntar entre una y cinco
+fotografías JPG/JPEG, PNG o WEBP, de máximo 10 MB cada una. También debe
+seleccionarse un objetivo activo (`pending` o `in_progress`) de la tarea; los
+objetivos completados no aparecen ni aceptan nuevos avances.
+
+Las evidencias se suben primero a Firebase Storage en esta ruta:
+
+```text
+projects/{projectId}/tasks/{taskId}/progress_reports/{reportId}/photo_{n}.jpg
+```
+
+Después se crea el documento de Firestore. Si esa creación falla, la app intenta
+borrar los archivos que ya subió. El reporte no modifica
+`tasks.progressPercentage`, el estado de tarea, objetivos ni métricas de obra:
+es evidencia para la futura revisión por supervisor.
+
+Cada reporte queda asociado a un único objetivo activo de su tarea mediante
+`objectiveId`. Así, la evidencia no cambia el porcentaje, pero conserva el
+contexto del hito trabajado. La aplicación evita eliminar objetivos que ya
+tengan reportes asociados.
+
+Los workers solo crean en tareas asignadas de obras donde son miembros activos
+y solo leen sus propios reportes. Supervisor y admin pueden leer reportes
+internos de sus obras/todas las obras. El client no tiene acceso a reportes ni
+fotos internas; los reportes no se pueden editar o eliminar en esta HU.
+
+## Objetivos y avance de tareas
+
+Cada tarea nueva requiere uno o más objetivos y sus pesos deben sumar
+exactamente 100%. La aplicación no ofrece un campo editable de porcentaje:
+`tasks.progressPercentage` es la suma de pesos de objetivos completados y
+`objectivesCount` se recalcula en la misma transacción que cada alta, edición,
+cambio de estado o eliminación.
+
+Las tareas heredadas de Sprint 2 sin objetivos siguen cargando y muestran una
+configuración pendiente. Admin y supervisor pueden configurarlas. Una tarea no
+puede marcarse como terminada si su progreso es menor a 100; al reabrir un
+objetivo, una tarea terminada vuelve a `in_progress`.
+
+Los reportes de avance no alteran objetivos. Por ahora los objetivos conservan
+la estrategia previa de eliminación física; las futuras HUs de revisión deben
+evaluar referencias antes de permitir cambios estructurales.
+
+## HU 3.5: dashboard e historial de tarea
+
+Los inicios de administrador, supervisor y trabajador usan `StreamProvider`
+con consultas por rol: obras asignadas, tareas relevantes y los cinco reportes
+más recientes. El supervisor consulta solo IDs de sus obras y el worker usa
+`assignedUserIds array-contains` y `createdBy`; los contadores se actualizan al
+recibir cambios de Firestore. Las tarjetas de obra, tarea y reporte navegan a
+las rutas existentes.
+
+`task_activity_events` es una colección de auditoría inmutable. No duplica
+reportes ni comentarios: conserva solo los datos que no pueden reconstruirse
+del estado actual, especialmente los porcentajes de objetivo y tarea antes y
+después de aprobar un avance. El historial de la tarea consume ese stream y
+muestra envíos, aprobaciones, rechazos, fotos asociadas y comentario de
+revisión. Sus reglas limitan lectura a admin, supervisor de la obra y al
+worker autor de su avance; el cliente no puede leer reportes, tareas, objetivos
+ni historial interno.
+
+Para validar: envía un reporte como worker y confirma que aparece en su inicio;
+ábrelo como supervisor, apruébalo o recházalo y confirma que cambian el
+contador y la actividad sin reiniciar. En la tarea revisa los valores antes y
+después. Como cliente confirma que solo ve datos generales y fechas de sus
+obras, sin porcentajes, tareas ni reportes internos.
+
+## Permisos
+
+- Admin: administra objetivos de cualquier obra.
+- Supervisor: administra solo objetivos de tareas de sus obras.
+- Worker: lectura de objetivos de tareas que tiene asignadas.
+- Client: lectura según su acceso vigente a la obra.
+
+Las reglas de Firestore impiden escrituras de worker y client, restringen al
+supervisor por obra y no permiten una tarea `completed` con progreso menor a
+100.
+
+## Índices y despliegue
+
+`firestore.indexes.json` incluye el índice de `task_objectives` por `taskId` y
+`order`. Desde `mobile_app`:
+
+```bash
+flutter pub get
+flutter analyze
+flutter test
+firebase deploy --only firestore:rules,firestore:indexes,storage
+```
+
+## HU 4.4: historial consolidado de obra
+
+`project_timeline_events` es una proyección de auditoría; no sustituye obras,
+tareas ni reportes de avance. Los repositorios registran entradas inmutables con
+timestamp de servidor, agrupadas por `projectId`. El detalle de obra muestra
+Historial solo a Admin y al Gestor asignado. La primera página es en tiempo real
+y carga 30 eventos; las siguientes se solicitan con cursor por `createdAt DESC`.
+
+Antes de desplegar, publique las reglas, índices y Cloud Functions: la
+publicación de fotografías crea su evento desde el backend.
+
+## Flujo funcional completo
+
+La aplicación integra la estructura **Obra → Objetivo → Actividad → Tarea**
+con cinco roles: Administrador, Gestor, Supervisor, Trabajador y Cliente. El
+Gestor y el Supervisor pueden gestionar la estructura únicamente en las obras
+asignadas; el Trabajador ejecuta tareas asignadas y registra avances con
+evidencia. Los reportes atraviesan `pending_supervisor`, `pending_manager` y
+`pending_admin`; solo la aprobación final actualiza el progreso interno
+ponderado. El control de estado en transacción evita aplicar dos veces el
+mismo reporte.
+
+El avance publicado al Cliente vive separado en `client_project_status`: el
+Administrador lo publica de forma explícita y no se actualiza cuando cambia el
+progreso interno. Los hitos publicados son copias seguras en
+`client_project_milestones`; el Cliente no puede leer tareas, reportes,
+finanzas, métricas internas, evidencias ni calendario interno.
+
+Las tareas operativas usan `operational_tasks` y una aprobación directa por
+quien las asignó. El calendario combina en tiempo real `tasks` y
+`operational_tasks`, sin una colección duplicada. Las reglas de Firestore y
+Storage son la fuente de autorización; las protecciones de ruta solo mejoran
+la navegación.
+
+Colecciones activas: `users`, `projects`, `project_members`,
+`project_objectives`, `activity_templates`, `project_activities`, `tasks`,
+`task_progress_reports`, `operational_tasks`, `project_financials`,
+`project_internal_metrics`, `client_projects`, `client_project_status` y
+`client_project_milestones`.
+
+### Legacy / en transición
+
+`task_objectives` y `projects.budgetAmount` se conservan para lectura de datos
+anteriores. Las tareas legacy sin `activityId` no se asignan automáticamente a
+una actividad: la interfaz las mantiene como pendientes de configuración, sin
+inventar relaciones ni modificar datos existentes.
+
+### Validación end-to-end
+
+1. Como Administrador cree una obra, asigne Gestor, Supervisor, Trabajador y
+   Cliente, y cree objetivo, actividad y tarea.
+2. Como Trabajador envíe un avance con fotografía; apruébelo como Supervisor,
+   Gestor y finalmente Administrador. Confirme que solo esta última acción
+   recalcula el progreso.
+3. Publique un porcentaje de Cliente y confirme que el Cliente ve solo ese
+   valor y sus hitos publicados, incluso si luego cambia el avance interno.
+4. Cree una tarea operativa, envíela con evidencia y apruébela como
+   asignador; confirme que aparece junto con la tarea de obra en Calendario.
+5. Compruebe accesos directos: Cliente a `/calendar`, rutas de proyecto y
+   finanzas; Trabajador a rutas administrativas; y Supervisor a finanzas.
+   Deben ser bloqueados por el router y por las reglas de Firebase.
+
+## HU 3.6.9: vista publicada para cliente
+
+La experiencia del cliente ya no consume `projects`, objetivos, actividades,
+tareas, reportes ni métricas internas. La app usa tres proyecciones separadas:
+
+- `client_projects/{projectId}` contiene únicamente nombre, ubicación, fechas
+  y estado general seguros. No es una relación adicional: la autorización de
+  cada cliente sigue usando `project_members/{projectId}_{uid}`.
+- `client_project_status/{projectId}` contiene el porcentaje y mensaje que el
+  **Admin** publicó expresamente. `progressPercentage` acepta de 0 a 100 y no
+  se sincroniza con `project_internal_metrics.internalProgressPercentage`.
+- `client_project_milestones/{activityId}` contiene una copia segura de cada
+  actividad completada que el Admin eligió publicar. El cliente nunca lee
+  `project_activities`.
+
+El Admin publica el avance desde **Obra → Información para el cliente** y
+puede publicar o despublicar una actividad completada desde su detalle. El
+Gestor puede consultar el estado publicado, sin editarlo. Client solo puede
+leer documentos publicados de obras donde tenga membresía activa; Worker no
+tiene acceso. Las reglas también retiran al cliente la lectura de `projects`,
+usuarios ajenos, finanzas, tareas, calendario, reportes y métricas internas.
+
+Las obras nuevas crean su proyección segura en la misma operación de alta. En
+obras existentes, la primera publicación de estado o hito la genera; así no se
+requiere ninguna migración destructiva.
+
+Las rutas de cliente son `/client`, `/client/projects` y
+`/client/projects/{projectId}`. El dashboard y detalle usan streams de
+Firestore: una actualización publicada por Admin se refleja sin reiniciar. Si
+no existe estado publicado se muestra “Estamos preparando la información de
+avance de tu obra”; si no hay hitos, se muestra su estado vacío.
+
+Validación manual: cree/abra Apartamento 804 como Admin, publique 55% y un
+mensaje desde la sección indicada. Marque como visibles actividades internas
+completadas. Al iniciar como cliente asociado, compruebe que ve 55% y los
+hitos, nunca el progreso interno (por ejemplo 68%), pesos, tareas, evidencias
+ni presupuestos. Cambie solo la métrica interna y confirme que el 55% no
+cambia; publique 60% y verifique la actualización en tiempo real. Antes de
+validar en Firebase despliegue las reglas:
+
+```bash
+firebase deploy --only firestore:rules
+```
+
+## HU 3.6.8: presupuestos separados
+
+Los presupuestos de ejecución y comerciales no se guardan en `projects`.
+Cada obra puede tener un único documento privado en
+`project_financials/{projectId}` con `internalBudgetAmount`,
+`clientBudgetAmount`, `currency` (`COP`) y la auditoría `createdBy`,
+`createdAt`, `updatedBy`, `updatedAt`. Los valores se persisten como números;
+la interfaz los presenta con separador colombiano (por ejemplo,
+`$ 85.000.000`). Ambos son opcionales e independientes.
+
+Solo Admin y el Gestor asignado a la obra pueden leer o escribir este
+documento. Supervisor, Trabajador y Cliente no lo consultan desde Flutter y
+las reglas de Firestore deniegan su lectura/escritura. La sección **Información
+financiera** está en el detalle de obra para Admin/Gestor; la pantalla protegida
+es `/projects/{projectId}/financials`.
+
+`projects.budgetAmount` se conserva sin alterarlo exclusivamente por
+compatibilidad con obras previas. Se considera un valor **legacy sin
+clasificar**: no se copia de forma automática a ninguno de los dos nuevos
+presupuestos, no se modifica y ya no se muestra como presupuesto operativo.
+Su clasificación debe realizarse manualmente por administración. Una futura
+vista de cliente, si se aprueba, deberá leer una proyección comercial limitada
+que nunca incluya el presupuesto interno.
+
+Validación manual: como Admin cree o abra Apartamento 804, entre a Información
+financiera y guarde `85.000.000` como interno y `110.000.000` como cliente.
+Confirme `project_financials/{projectId}` (los números sin separadores y COP),
+reinicie la app y verifique los valores. Como Gestor de la obra cambie el
+interno y confirme `updatedBy`/`updatedAt`; como Gestor ajeno, Supervisor,
+Trabajador o Cliente pruebe la lectura directa y confirme `permission-denied`.
+Antes de validar en Firebase, despliegue las reglas:
+
+```bash
+firebase deploy --only firestore:rules
+```
+
+## HU 3.6.7: progreso interno ponderado
+
+El progreso operativo se calcula de abajo hacia arriba, separado del avance
+que verá el cliente (aún fuera de alcance):
+
+- Actividad: `Σ(task.weight × task.progressPercentage / 100)`.
+- Objetivo: `Σ(activity.weight × activity.progressPercentage / 100)`.
+- Obra: `Σ(objective.weight × objective.progressPercentage / 100)`.
+
+Los pesos aceptan decimales en `(0, 100]`. La validación central informa total,
+faltante o exceso y nunca normaliza pesos. Un peso ausente en datos anteriores
+se trata como configuración pendiente, sin migraciones destructivas.
+
+El flujo continúa siendo `pending_supervisor -> pending_manager ->
+pending_admin -> approved`. Solo la aprobación final aplica el porcentaje total
+de la tarea (no un delta) y recalcula actividad, objetivo y obra en la misma
+transacción. Los reportes guardan `progressApplied`, fecha y actor para evitar
+una segunda aplicación. Los reportes pendientes o rechazados no alteran el
+progreso oficial.
+
+La métrica de obra se persiste en `project_internal_metrics/{projectId}`, no
+en el documento público de `projects`; solo admin y el gestor de la obra pueden
+leerla. Por eso el cliente no recibe el progreso interno aunque pueda leer su
+proyecto. `task_objectives` se mantiene para tareas anteriores sin `activityId`;
+las tareas de la jerarquía actual usan el nuevo recálculo tras la aprobación.
+
+Validación manual: configure 30/40/30 en objetivos y pesos que sumen 100% en
+cada padre. Apruebe una tarea de peso 40 al 100% y otra de peso 60 al 50% y
+confirme actividad 70%. Compruebe que estados pendientes/rechazados no cambian
+valores y que cliente no puede leer `project_internal_metrics`.
+
+## HU 3.6.6: calendario unificado
+
+`/calendar` reúne en una sola agenda las fuentes reales `tasks` y
+`operational_tasks`. No existe ni se escribe una colección `calendar_items`:
+`CalendarItem` es un modelo efímero de presentación que normaliza ambos tipos,
+incluye el tipo de origen y conserva `sourceId` para abrir el detalle ya
+existente de tarea de obra u operativa.
+
+La fecha principal es `scheduledStart`; en su ausencia se utiliza `dueDate`.
+Las consultas por rango se hacen por ambos campos, se combinan en streams y se
+deduplican por fuente/ID antes de ordenar. Así un documento con las dos fechas
+aparece una sola vez y conserva el inicio programado. La vista mensual usa
+widgets nativos, permite cambiar de mes, volver a hoy y selecciona un día; la
+vista Lista agrupa por día. Hay filtros de tipo, estado, obra y rango.
+
+El worker recibe solo sus tareas de obra asignadas y operativas recibidas. El
+supervisor y gestor consultan tareas de las obras que tienen asignadas y sus
+operativas recibidas/asignadas; admin tiene alcance administrativo. Client no
+ve el acceso y la ruta está protegida. Los streams actualizan el calendario en
+tiempo real dentro del rango visible.
+
+Los índices adicionales declarados en `firestore.indexes.json` cubren obra +
+inicio programado y operativas por responsable/asignador + inicio/fecha límite.
+Despliegue reglas e índices antes de validar:
+
+```bash
+firebase deploy --only firestore:rules,firestore:indexes
+```
+
+Validación manual: cree una `tasks` con inicio 15 oct. 08:00–11:00 y una
+`operational_tasks` para el mismo usuario a las 14:00–15:00. Abra Calendario,
+seleccione el 15 y confirme las etiquetas **OBRA** y **OPERATIVA**; pulse cada
+una y compruebe que abre su detalle correspondiente. Pruebe tipo, estado y
+obra; como worker confirme que no aparecen tareas ajenas y como client que
+`/calendar` redirige al inicio permitido.
+
+## Validación manual HU 3.1
+
+1. Inicie como admin o supervisor y abra una tarea.
+2. Cree objetivos de 40, 30, 20 y 10; confirme peso total 100%.
+3. Compruebe en Firestore los documentos `task_objectives` y
+   `tasks.objectivesCount == 4`.
+4. Complete 40 y 30; confirme `progressPercentage == 70` y que finalizar la
+   tarea está bloqueado.
+5. Complete los demás objetivos; confirme 100% y finalice la tarea.
+6. Reabra un objetivo y compruebe que el progreso disminuye y la tarea vuelve
+   a proceso.
+7. Entre como worker y compruebe que los objetivos son solo de lectura.
+
+## Validación manual HU 3.2
+
+1. Despliega las reglas y crea/habilita el bucket de Firebase Storage si
+   Firebase Console lo solicita.
+2. Inicia sesión como worker, abre una tarea asignada y pulsa **Registrar
+   avance**. Comprueba que no deja enviar sin fotos ni descripción.
+3. Adjunta entre una y cinco fotos, selecciona una fecha no futura y envía.
+   En Firestore Console, revisa `task_progress_reports/{reportId}`: debe tener
+   `projectId`, `taskId`, `createdBy`, `status: submitted` y `photoCount`.
+4. En Storage Console confirma los archivos bajo la ruta documentada. Reinicia
+   la app y verifica el historial de avances de la tarea.
+5. Confirma que no cambiaron porcentaje/estado de tarea, objetivos ni avance
+   de obra. Un supervisor puede leer el reporte; un client no.
+
+## HU 3.6.4: Gestor y aprobación jerárquica
+
+Los roles operativos son `admin`, `manager` (Gestor), `supervisor`, `worker` y
+`client`. Una obra nueva exige `managerId` y una membresía `projectRole:
+manager`; una obra anterior sin Gestor continúa legible para el administrador.
+
+Los reportes nuevos recorren `pending_supervisor` → `pending_manager` →
+`pending_admin` → `approved`. Los rechazos conservan `rejectedByRole`,
+`rejectedBy`, `rejectedAt`, `rejectionComment` y `returnToRole`. La auditoría
+se almacena en el mapa `approvalHistory`, por nivel (`supervisor`, `manager`,
+`admin`), sin sobrescribir aprobaciones previas. Las reglas verifican el nivel,
+la transición y el usuario autenticado asignado a la obra.
+
+## HU 3.6.5: tareas operativas independientes
+
+`tasks` sigue siendo exclusivamente trabajo de obra dentro de **Objetivo →
+Actividad → Tarea**. Esta HU incorpora la colección aislada
+`operational_tasks/{id}` para encargos cotidianos, con `projectId` nullable.
+No migra ni cambia las tareas de obra existentes.
+
+`OperationalTask` persiste título, descripción, asignador, responsable,
+prioridad, fechas de programación y límite, cumplimiento, evidencia y revisión.
+Sus estados son `pending`, `in_progress`, `pending_review`, `approved`,
+`rejected` y `cancelled`. El asignador directo (`assignedBy`), no la cadena de
+avances de obra, es el único que revisa y puede aprobar, rechazar o cancelar.
+
+La jerarquía de delegación es admin → gestor/supervisor/trabajador; gestor →
+supervisor/trabajador; supervisor → trabajador. No se permiten
+autoasignaciones, ni delegación de worker/client. Una tarea ligada a obra exige
+que su responsable sea miembro activo. Las tareas tienen historial inmutable
+en `operational_tasks/{taskId}/history/{eventId}` y evidencia opcional u
+obligatoria bajo `operational_tasks/{taskId}/evidence/{fileName}` (JPG, PNG o
+WEBP, máximo 10 MB).
+
+La app incluye **Tareas operativas**, creación, detalle, cumplimiento,
+reenvío, revisión y dashboard mínimo. Sus rutas son `/operational-tasks`,
+`/operational-tasks/create` y `/operational-tasks/{taskId}`. La etiqueta
+“Operativa” evita confundirlas con una tarea constructiva.
+
+Las reglas de Firestore validan actor, jerarquía, inmutabilidad y transición;
+Storage permite evidencia solo al responsable, asignador y administración, y
+nunca al cliente. Los índices incluyen consultas por responsable, asignador,
+pendientes de revisión y programación por obra.
+
+Validación manual: admin asigna una visita con evidencia obligatoria a un
+supervisor; este la inicia, adjunta foto y la envía; ese mismo admin la aprueba.
+Luego pruebe rechazo con comentario y reenvío. Repita gestor → trabajador y
+confirme que no intervienen supervisor ni admin. Despliegue con:
+
+```bash
+firebase deploy --only firestore:rules,firestore:indexes,storage
+```

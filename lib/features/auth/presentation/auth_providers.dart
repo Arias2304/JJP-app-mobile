@@ -1,0 +1,86 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/errors/firebase_error_mapper.dart';
+import '../../../core/services/push_notification_service.dart';
+import '../../users/data/user_repository.dart';
+import '../data/auth_repository.dart';
+import '../domain/access_state.dart';
+
+final authStateProvider = StreamProvider(
+    (ref) => ref.watch(authRepositoryProvider).authStateChanges());
+
+final accessStateProvider = StreamProvider<AccessState>((ref) {
+  return ref
+      .watch(authRepositoryProvider)
+      .authStateChanges()
+      .asyncExpand((authUser) {
+    if (authUser == null) return Stream.value(const AccessState.signedOut());
+    return ref
+        .watch(userRepositoryProvider)
+        .watchByUid(authUser.uid)
+        .map(accessForProfile);
+  });
+});
+
+class AuthActionState {
+  const AuthActionState(
+      {this.isLoading = false, this.error, this.completed = false});
+  final bool isLoading;
+  final String? error;
+  final bool completed;
+
+  AuthActionState copyWith({bool? isLoading, String? error, bool? completed}) =>
+      AuthActionState(
+        isLoading: isLoading ?? this.isLoading,
+        error: error,
+        completed: completed ?? this.completed,
+      );
+}
+
+class AuthController extends StateNotifier<AuthActionState> {
+  AuthController(this._repository, {Future<void> Function()? beforeSignOut})
+      : _beforeSignOut = beforeSignOut,
+        super(const AuthActionState());
+  final AuthRepository _repository;
+  final Future<void> Function()? _beforeSignOut;
+
+  Future<bool> signIn(String email, String password) async {
+    state = const AuthActionState(isLoading: true);
+    try {
+      await _repository.signInWithEmailAndPassword(
+          email: email.trim(), password: password);
+      state = const AuthActionState(completed: true);
+      return true;
+    } catch (error) {
+      state = AuthActionState(error: FirebaseErrorMapper.auth(error).message);
+      return false;
+    }
+  }
+
+  Future<bool> resetPassword(String email) async {
+    state = const AuthActionState(isLoading: true);
+    try {
+      await _repository.resetPassword(email.trim());
+      state = const AuthActionState(completed: true);
+      return true;
+    } catch (error) {
+      state = AuthActionState(error: FirebaseErrorMapper.auth(error).message);
+      return false;
+    }
+  }
+
+  Future<void> signOut() async {
+    // This write must happen while the current user is still authenticated.
+    await _beforeSignOut?.call();
+    await _repository.signOut();
+  }
+}
+
+final authControllerProvider =
+    StateNotifierProvider.autoDispose<AuthController, AuthActionState>(
+  (ref) => AuthController(
+    ref.watch(authRepositoryProvider),
+    beforeSignOut:
+        ref.watch(pushNotificationServiceProvider).deactivateCurrentUser,
+  ),
+);

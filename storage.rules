@@ -1,0 +1,87 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() { return request.auth != null; }
+    function userData() { return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data; }
+    function hasRole(role) { return signedIn() && userData().isActive == true && userData().role == role; }
+    function isAdmin() { return hasRole('admin'); }
+    function membership(projectId) {
+      return firestore.get(/databases/(default)/documents/project_members/$(projectId + '_' + request.auth.uid));
+    }
+    function isAssignedWorker(projectId, taskId) {
+      // Storage Rules can read at most two Firestore documents per request.
+      // Membership + task preserve the authorization checks within that limit.
+      let currentMembership = membership(projectId).data;
+      let currentTask = firestore.get(/databases/(default)/documents/tasks/$(taskId)).data;
+      return signedIn()
+        && currentMembership.isActive == true
+        && currentMembership.projectRole == 'worker'
+        && currentTask.projectId == projectId
+        && request.auth.uid in currentTask.assignedUserIds;
+    }
+    function isProjectSupervisor(projectId) {
+      return hasRole('supervisor')
+        && firestore.get(/databases/(default)/documents/projects/$(projectId)).data.supervisorId == request.auth.uid;
+    }
+    function isProjectManager(projectId) {
+      return hasRole('manager')
+        && firestore.get(/databases/(default)/documents/projects/$(projectId)).data.managerId == request.auth.uid;
+    }
+    function operationalTask(taskId) {
+      return firestore.get(/databases/(default)/documents/operational_tasks/$(taskId)).data;
+    }
+    function canReadOperationalEvidence(taskId) {
+      let task = operationalTask(taskId);
+      return signedIn() && (isAdmin()
+        || task.assignedBy == request.auth.uid
+        || task.assignedTo == request.auth.uid);
+    }
+    function canUploadOperationalEvidence(taskId) {
+      let task = operationalTask(taskId);
+      return signedIn()
+        && task.assignedTo == request.auth.uid
+        && task.status in ['pending', 'in_progress', 'rejected'];
+    }
+    function isPublishedClientMedia(projectId, mediaId) {
+      let media = firestore.get(/databases/(default)/documents/client_project_media/$(mediaId)).data;
+      return media.projectId == projectId && media.isPublished == true;
+    }
+
+    match /projects/{projectId}/tasks/{taskId}/progress_reports/{reportId}/{fileName} {
+      // The report document is created only after uploads. Metadata binds each
+      // pending object to its authenticated uploader until Firestore exists.
+      allow create: if isAssignedWorker(projectId, taskId)
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)')
+        && request.resource.metadata.createdBy == request.auth.uid;
+      // Evaluate the worker branch first. Its role lookup is one Firestore
+      // read; it can then access only an object it originally uploaded.
+      // Admin/supervisor branches are evaluated only when that branch fails.
+      allow read: if (hasRole('worker')
+          && resource.metadata.createdBy == request.auth.uid)
+        || isAdmin()
+        || isProjectManager(projectId)
+        || isProjectSupervisor(projectId);
+      allow update, delete: if false;
+    }
+
+    match /operational_tasks/{taskId}/evidence/{fileName} {
+      allow create: if canUploadOperationalEvidence(taskId)
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)')
+        && request.resource.metadata.createdBy == request.auth.uid;
+      allow read: if canReadOperationalEvidence(taskId);
+      allow update, delete: if false;
+    }
+
+    // Only the server-side publishing Function writes this namespace. The
+    // source progress-report path remains governed by its private rule above.
+    match /client_projects/{projectId}/gallery/{mediaId}/{fileName} {
+      allow read: if isAdmin() || isProjectManager(projectId)
+        || (hasRole('client') && membership(projectId).data.isActive == true
+          && membership(projectId).data.projectRole == 'client'
+          && isPublishedClientMedia(projectId, mediaId));
+      allow write: if false;
+    }
+  }
+}
