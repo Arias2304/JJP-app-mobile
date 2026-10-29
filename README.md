@@ -274,6 +274,70 @@ flutter test
 firebase deploy --only firestore:rules,firestore:indexes,storage
 ```
 
+## HU 4.5: vencimientos y recordatorios
+
+`DeadlineService` deriva el vencimiento en memoria, sin persistir `isOverdue`.
+Una tarea de obra es final en `completed` o `cancelled`; una operativa lo es en
+`approved` o `cancelled`. Una operativa `pending_review` se presenta como
+**Pendiente de revisión** y no como atraso del responsable. La interfaz compara
+las fechas en la zona local del dispositivo; el backend evalúa los recordatorios
+en `America/Bogota`. Las tareas sin `dueDate` no participan.
+
+El calendario conserva las fuentes `tasks` y `operational_tasks`, añade filtros
+**Vencidas**, **Vencen hoy** y **Próximas**, y ofrece el rango **Pendientes**.
+Sus tarjetas muestran la etiqueta derivada y texto relativo. El dashboard suma
+el indicador mínimo de vencidas y vencen hoy; el cliente continúa fuera de
+estos módulos internos.
+
+La función programada `checkTaskDeadlines` se ejecuta cada hora. Lee solamente
+el rango `dueDate` de 48 horas anteriores a 25 horas posteriores, emite un
+recordatorio a 24 h, al inicio del día de vencimiento o al entrar en atraso y
+no llama directamente a FCM. Cada envío crea en la misma transacción una
+notificación interna y un recibo determinista en `deadline_reminders` que
+incluye tipo, tarea, usuario y `dueEpoch`; un reintento no duplica el push y
+reprogramar una fecha permite un recordatorio nuevo. El push existente se
+origina al crear la notificación.
+
+En tareas de obra se notifica cada `assignedUserIds`; en operativas, a
+`assignedTo` y, cuando vence, también a `assignedBy`. Antes de escribir, la
+función vuelve a validar estado, fecha, usuario activo y rol (nunca cliente).
+`deadline_reminders` no es legible ni escribible por clientes.
+
+Despliegue:
+
+```bash
+firebase deploy --only functions,firestore:rules,firestore:indexes
+```
+
+## HU 4.6: dashboard por rol
+
+El inicio operativo se compone en tiempo real mediante `DashboardRepository` y
+providers de Riverpod; no existe una colección `dashboard_metrics`. Admin ve
+obras activas, vencimientos, avances `pending_admin`, operativas que él asignó
+para revisión, promedio de `project_internal_metrics`, alertas y los últimos
+cinco eventos del timeline. Gestor recibe el mismo resumen, limitado por la
+consulta existente `managerId == uid`. Supervisor ve solo operación de sus
+obras (sin progreso interno ni datos financieros). Worker ve únicamente sus
+tareas asignadas, operativas recibidas, reportes propios y notificaciones sin
+leer. El dashboard Client publicado no se modifica.
+
+Los atrasos y los vencimientos de hoy se derivan exclusivamente con
+`DeadlineService`; las aprobaciones siguen tomando su estado de
+`task_progress_reports`. Las tarjetas llevan a las pantallas existentes de
+obras, calendario, tareas, revisión de avance u operativas. La actividad
+reciente consulta `project_timeline_events` solo para Admin/Gestor, que son los
+roles autorizados por las reglas. El índice ya declarado `projectId +
+createdAt DESC` cubre la consulta acotada del Gestor; no se añaden reglas ni
+índices para exponer métricas sensibles.
+
+Validación manual: cree tres obras activas con métricas internas 50/70/90 y
+compruebe 70% como promedio Admin; asigne dos al Gestor A y una al Gestor B y
+confirme que A no recibe la tercera. Prepare tareas vencidas y para hoy,
+reportes en cada estado de revisión y operativas `pending_review`; cada rol
+debe ver solo sus conteos. Como Supervisor/Worker confirme que nunca se hace
+una lectura de `project_internal_metrics` ni `project_financials`; como Client
+confirme que permanece en su inicio publicado.
+
 ## HU 4.4: historial consolidado de obra
 
 `project_timeline_events` es una proyección de auditoría; no sustituye obras,

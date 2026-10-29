@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../progress_reports/domain/task_progress_report.dart';
 import '../../projects/domain/project_task.dart';
+import '../../project_timeline/domain/project_timeline_event.dart';
 import '../../users/domain/user_profile.dart';
 
 abstract interface class DashboardRepository {
@@ -11,6 +12,10 @@ abstract interface class DashboardRepository {
   Stream<List<TaskProgressReport>> watchRecentReports(
       UserProfile actor, List<String> projectIds);
   Stream<List<TaskProgressReport>> watchPendingReports(
+      UserProfile actor, List<String> projectIds);
+  Stream<List<ProjectTimelineEvent>> watchRecentTimeline(
+      UserProfile actor, List<String> projectIds);
+  Stream<Map<String, num>> watchInternalProgress(
       UserProfile actor, List<String> projectIds);
 }
 
@@ -22,6 +27,10 @@ class FirestoreDashboardRepository implements DashboardRepository {
       _firestore.collection('tasks');
   CollectionReference<Map<String, dynamic>> get _reports =>
       _firestore.collection('task_progress_reports');
+  CollectionReference<Map<String, dynamic>> get _timeline =>
+      _firestore.collection('project_timeline_events');
+  CollectionReference<Map<String, dynamic>> get _internalMetrics =>
+      _firestore.collection('project_internal_metrics');
 
   bool get _hasProjects => true;
 
@@ -41,7 +50,7 @@ class FirestoreDashboardRepository implements DashboardRepository {
       case UserRole.manager:
         if (projectIds.isEmpty || !_hasProjects) return Stream.value(const []);
         query = _tasks
-            .where('projectId', whereIn: projectIds.take(10).toList())
+            .where('projectId', whereIn: projectIds.take(30).toList())
             .orderBy('dueDate')
             .limit(100);
       case UserRole.client:
@@ -63,12 +72,12 @@ class FirestoreDashboardRepository implements DashboardRepository {
         query = _reports
             .where('createdBy', isEqualTo: actor.uid)
             .orderBy('createdAt', descending: true)
-            .limit(5);
+            .limit(100);
       case UserRole.supervisor:
       case UserRole.manager:
         if (projectIds.isEmpty || !_hasProjects) return Stream.value(const []);
         query = _reports
-            .where('projectId', whereIn: projectIds.take(10).toList())
+            .where('projectId', whereIn: projectIds.take(30).toList())
             .orderBy('createdAt', descending: true)
             .limit(5);
       case UserRole.client:
@@ -95,13 +104,51 @@ class FirestoreDashboardRepository implements DashboardRepository {
       return Stream.value(const []);
     }
     return _reports
-        .where('projectId', whereIn: projectIds.take(10).toList())
+        .where('projectId', whereIn: projectIds.take(30).toList())
         .where('status', isEqualTo: actor.role == UserRole.manager ? 'pending_manager' : 'pending_supervisor')
         .orderBy('createdAt', descending: true)
         .limit(100)
         .snapshots()
         .map((snapshot) =>
             snapshot.docs.map(TaskProgressReport.fromFirestore).toList());
+  }
+
+  @override
+  Stream<List<ProjectTimelineEvent>> watchRecentTimeline(
+      UserProfile actor, List<String> projectIds) {
+    // The audit trail is intentionally visible only to the two roles allowed
+    // by its Firestore rules. Supervisor/worker dashboards never issue this
+    // query, so private event payloads cannot reach them.
+    if (actor.role == UserRole.admin) {
+      return _timeline.orderBy('createdAt', descending: true).limit(5).snapshots().map(
+          (snapshot) => snapshot.docs.map(ProjectTimelineEvent.fromFirestore).toList());
+    }
+    if (actor.role != UserRole.manager || projectIds.isEmpty) {
+      return Stream.value(const []);
+    }
+    return _timeline
+        .where('projectId', whereIn: projectIds.take(30).toList())
+        .orderBy('createdAt', descending: true)
+        .limit(5)
+        .snapshots()
+        .map((snapshot) => snapshot.docs.map(ProjectTimelineEvent.fromFirestore).toList());
+  }
+
+  @override
+  Stream<Map<String, num>> watchInternalProgress(
+      UserProfile actor, List<String> projectIds) {
+    if ((actor.role != UserRole.admin && actor.role != UserRole.manager) ||
+        projectIds.isEmpty) {
+      return Stream.value(const {});
+    }
+    return _internalMetrics
+        .where(FieldPath.documentId, whereIn: projectIds.take(30).toList())
+        .snapshots()
+        .map((snapshot) => {
+              for (final document in snapshot.docs)
+                if (document.data()['internalProgressPercentage'] is num)
+                  document.id: (document.data()['internalProgressPercentage'] as num).clamp(0, 100),
+            });
   }
 }
 

@@ -6,12 +6,13 @@ import '../domain/calendar_item.dart';
 
 enum CalendarViewMode { list, calendar }
 
-enum CalendarListRange { today, next7Days, all }
+enum CalendarListRange { today, next7Days, deadlines, all }
 
 extension CalendarListRangeX on CalendarListRange {
   String get label => switch (this) {
         CalendarListRange.today => 'Hoy',
         CalendarListRange.next7Days => 'Próximos 7 días',
+    CalendarListRange.deadlines => 'Pendientes',
         CalendarListRange.all => 'Todas',
       };
 }
@@ -51,6 +52,9 @@ CalendarRange _itemsRange(
       CalendarRange(today, today.add(const Duration(days: 1))),
     CalendarListRange.next7Days =>
       CalendarRange(today, today.add(const Duration(days: 7))),
+    CalendarListRange.deadlines => CalendarRange(
+        DateTime(today.year, today.month - 3),
+        today.add(const Duration(days: 2))),
     // A bounded window avoids an unbounded Firestore download while still
     // making the list useful for planning and recent follow-up.
     CalendarListRange.all => CalendarRange(

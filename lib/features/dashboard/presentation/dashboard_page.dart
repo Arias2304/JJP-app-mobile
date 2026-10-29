@@ -6,13 +6,11 @@ import '../../../core/constants/app_colors.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/bottom_navigation.dart';
 import '../../auth/presentation/auth_providers.dart';
-import '../../progress_reports/domain/task_progress_report.dart';
-import '../../operational_tasks/presentation/operational_task_providers.dart';
-import '../../operational_tasks/domain/operational_task.dart';
+import '../../calendar/domain/calendar_item.dart';
+import '../../calendar/presentation/calendar_providers.dart';
 import '../../projects/domain/project.dart';
-import '../../projects/domain/project_task.dart';
-import '../../projects/presentation/project_providers.dart';
 import '../../users/domain/user_profile.dart';
+import '../domain/dashboard_summary.dart';
 import 'client_home_page.dart';
 import 'dashboard_providers.dart';
 
@@ -28,326 +26,248 @@ class DashboardPage extends ConsumerWidget {
       body: SafeArea(
         child: activeRole == UserRole.client
             ? ClientHomePage(userName: user?.fullName ?? 'Cliente')
-            : _OperationalDashboard(user: user, role: activeRole),
+            : _RoleDashboard(user: user, role: activeRole),
       ),
       bottomNavigationBar: const JjpBottomNavigation(),
     );
   }
 }
 
-class _OperationalDashboard extends ConsumerWidget {
-  const _OperationalDashboard({required this.user, required this.role});
+class _RoleDashboard extends ConsumerWidget {
+  const _RoleDashboard({required this.user, required this.role});
   final UserProfile? user;
   final UserRole role;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final projects = ref.watch(projectsProvider);
-    final tasks = ref.watch(dashboardTasksProvider);
-    final reports = ref.watch(dashboardRecentReportsProvider);
-    final pending = ref.watch(dashboardPendingReportsProvider);
-    final operational = ref.watch(myOperationalTasksProvider);
-    final operationalReview = ref.watch(pendingOperationalReviewsProvider);
-    final name = _firstName(user?.fullName ?? 'Usuario');
-    return ListView(
-        padding: const EdgeInsets.fromLTRB(18, 22, 18, 20),
-        children: [
-          Text('Buenos días, $name · ${role.label}',
-              style: const TextStyle(fontSize: 12, color: AppColors.muted)),
-          const SizedBox(height: 5),
-          Text(role == UserRole.worker ? 'Tu jornada' : 'Resumen de tus obras',
-              style: Theme.of(context).textTheme.headlineMedium),
-          const SizedBox(height: 20),
-          if (projects.isLoading || tasks.isLoading || reports.isLoading)
-            const Padding(
-                padding: EdgeInsets.all(20),
-                child: Center(child: CircularProgressIndicator()))
-          else if (projects.hasError || tasks.hasError || reports.hasError)
-            AppCard(
-                child: Text(
-                    'No fue posible cargar el dashboard.\n${projects.error ?? tasks.error ?? reports.error}'))
-          else ...[
-            _OperationalSummary(
-              tasks: operational.valueOrNull ?? const [],
-              reviewCount: operationalReview.valueOrNull?.length ?? 0,
-              canReview: role != UserRole.worker,
-            ),
-            _Metrics(
-                role: role,
-                projects: projects.valueOrNull ?? const [],
-                tasks: tasks.valueOrNull ?? const [],
-                pendingReports: pending.valueOrNull ?? const []),
-            _SectionTitle(role == UserRole.worker
-                ? 'Próximas tareas'
-                : 'Actividad operativa'),
-            _TaskList(
-                tasks: tasks.valueOrNull ?? const [],
-                projects: projects.valueOrNull ?? const [],
-                empty: role == UserRole.worker
-                    ? 'No tienes tareas pendientes.'
-                    : 'No hay tareas para mostrar.'),
-            _SectionTitle(role == UserRole.worker
-                ? 'Tus últimos avances'
-                : 'Últimos avances'),
-            _ReportList(
-                reports: reports.valueOrNull ?? const [],
-                projects: projects.valueOrNull ?? const [],
-                empty: role == UserRole.worker
-                    ? 'Aún no has enviado avances.'
-                    : 'Aún no hay avances registrados.'),
-            if (role == UserRole.admin || role == UserRole.manager || role == UserRole.supervisor) ...[
-              _SectionTitle('Avances por revisar'),
-              _ReportList(
-                  reports: pending.valueOrNull ?? const [],
-                  projects: projects.valueOrNull ?? const [],
-                  empty: 'No hay avances por revisar.'),
-            ],
-            _SectionTitle('Obras'),
-            _ProjectList(projects: projects.valueOrNull ?? const []),
-          ],
-        ]);
-  }
-}
-
-class _OperationalSummary extends StatelessWidget {
-  const _OperationalSummary({required this.tasks, required this.reviewCount, required this.canReview});
-  final List<OperationalTask> tasks;
-  final int reviewCount;
-  final bool canReview;
-  @override
-  Widget build(BuildContext context) {
-    final active = tasks.where((item) => item.status != OperationalTaskStatus.approved && item.status != OperationalTaskStatus.cancelled).length;
-    return InkWell(
-      onTap: () => context.push('/operational-tasks'),
-      borderRadius: BorderRadius.circular(14),
-      child: AppCard(child: Row(children: [
-        const Icon(Icons.assignment_outlined, color: AppColors.accent), const SizedBox(width: 12),
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Tareas operativas', style: TextStyle(fontWeight: FontWeight.w800)),
-          Text(canReview && reviewCount > 0 ? '$active asignada(s) · $reviewCount por revisar' : '$active tarea(s) activas', style: const TextStyle(fontSize: 12, color: AppColors.muted)),
-        ])), const Icon(Icons.chevron_right, color: AppColors.accent),
-      ])),
+    final summary = ref.watch(dashboardSummaryProvider);
+    return summary.when(
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (_, __) => _DashboardError(role: role),
+      data: (data) => _DashboardContent(summary: data, user: user),
     );
   }
 }
 
-class _Metrics extends StatelessWidget {
-  const _Metrics(
-      {required this.role,
-      required this.projects,
-      required this.tasks,
-      required this.pendingReports});
-  final UserRole role;
-  final List<Project> projects;
-  final List<ProjectTask> tasks;
-  final List<TaskProgressReport> pendingReports;
+class _DashboardContent extends ConsumerWidget {
+  const _DashboardContent({required this.summary, required this.user});
+  final DashboardSummary summary;
+  final UserProfile? user;
+
   @override
-  Widget build(BuildContext context) {
-    final active =
-        projects.where((p) => p.status != ProjectStatus.completed).length;
-    final inProgress =
-        tasks.where((t) => t.status == TaskStatus.inProgress).length;
-    final pendingTasks =
-        tasks.where((t) => t.status == TaskStatus.pending).length;
-    final cards = <(String, String, String, Color, VoidCallback?)>[
-      (
-        'Obras activas',
-        '$active',
-        '${projects.length} asignada(s)',
-        AppColors.green,
-        () => context.push('/projects')
+  Widget build(BuildContext context, WidgetRef ref) {
+    final adminOrManager = summary.role == UserRole.admin || summary.role == UserRole.manager;
+    final worker = summary.role == UserRole.worker;
+    final metrics = <DashboardMetricCard>[
+      DashboardMetricCard(
+        title: worker ? 'Mis tareas pendientes' : 'Obras activas',
+        value: worker ? '${summary.openTasks.length}' : '${summary.activeProjects.length}',
+        icon: worker ? Icons.assignment_outlined : Icons.apartment_outlined,
+        subtitle: worker ? 'Trabajo por realizar' : 'Acceso a tus obras',
+        onTap: () => context.push(worker ? '/tasks' : '/projects'),
       ),
-      (
-        'Tareas pendientes',
-        '$pendingTasks',
-        '$inProgress en proceso',
-        AppColors.primary,
-        () => context.push('/tasks')
+      DashboardMetricCard(
+        title: 'Tareas vencidas', value: '${summary.overdueTasks.length}',
+        icon: Icons.warning_amber_rounded,
+        severity: summary.overdueTasks.isEmpty ? DashboardMetricSeverity.normal : DashboardMetricSeverity.warning,
+        subtitle: 'Requieren atención',
+        onTap: () => _openCalendar(context, ref, CalendarDeadlineFilter.overdue),
       ),
-      if (role != UserRole.worker)
-        (
-          'Avances por revisar',
-          '${pendingReports.length}',
-          'Enviados por trabajadores',
-          AppColors.accent,
-          null
+      DashboardMetricCard(
+        title: 'Vencen hoy', value: '${summary.dueTodayTasks.length}', icon: Icons.today_outlined,
+        subtitle: 'Consulta el calendario',
+        onTap: () => _openCalendar(context, ref, CalendarDeadlineFilter.dueToday),
+      ),
+      if (adminOrManager)
+        DashboardMetricCard(
+          title: 'Progreso promedio', value: '${summary.averageInternalProgress}%',
+          icon: Icons.insights_outlined, subtitle: 'Obras activas configuradas',
+          onTap: () => context.push('/projects'),
         ),
-      if (role == UserRole.worker)
-        (
-          'Tareas en proceso',
-          '$inProgress',
-          'Actualizadas en tiempo real',
-          AppColors.accent,
-          () => context.push('/tasks')
+      if (!worker)
+        DashboardMetricCard(
+          title: 'Avances por revisar', value: '${summary.pendingReports.length}',
+          icon: Icons.fact_check_outlined, subtitle: _approvalSubtitle(summary.role),
+          onTap: summary.pendingReports.isEmpty ? null : () => _openReport(context),
+        ),
+      if (worker)
+        DashboardMetricCard(
+          title: 'Reportes en revisión', value: '${summary.reportsInReview}',
+          icon: Icons.rate_review_outlined, subtitle: 'Tus avances enviados',
+          onTap: () => context.push('/tasks'),
+        ),
+      DashboardMetricCard(
+        title: worker || summary.role == UserRole.supervisor
+            ? 'Operativas asignadas'
+            : 'Operativas por revisar',
+        value:
+            '${worker || summary.role == UserRole.supervisor ? summary.activeOperationalTasks.length : summary.pendingOperationalReviews.length}',
+        icon: Icons.assignment_turned_in_outlined,
+        subtitle: worker || summary.role == UserRole.supervisor
+            ? 'Encargos recibidos'
+            : 'Asignadas por ti',
+        onTap: () => context.push('/operational-tasks'),
+      ),
+      if (summary.role == UserRole.supervisor)
+        DashboardMetricCard(
+          title: 'Operativas por revisar',
+          value: '${summary.pendingOperationalReviews.length}',
+          icon: Icons.rule_folder_outlined,
+          subtitle: 'Creadas por ti',
+          onTap: () => context.push('/operational-tasks'),
+        ),
+      if (worker)
+        DashboardMetricCard(
+          title: 'Notificaciones', value: '${summary.unreadNotifications}', icon: Icons.notifications_none,
+          subtitle: 'Sin leer', onTap: () => context.push('/notifications'),
         ),
     ];
-    return GridView.count(
-        crossAxisCount: 2,
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        mainAxisSpacing: 10,
-        crossAxisSpacing: 10,
-        childAspectRatio: 1.35,
-        children: cards
-            .map((item) => InkWell(
-                onTap: item.$5,
-                borderRadius: BorderRadius.circular(14),
-                child: _MetricCard(
-                    label: item.$1,
-                    value: item.$2,
-                    detail: item.$3,
-                    color: item.$4)))
-            .toList());
+    return ListView(padding: const EdgeInsets.fromLTRB(18, 22, 18, 24), children: [
+      Text('Hola, ${_firstName(user?.fullName ?? 'Usuario')} · ${summary.role.label}',
+          style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+      const SizedBox(height: 5),
+      Text(worker ? 'Tu jornada' : 'Resumen de operación', style: Theme.of(context).textTheme.headlineMedium),
+      const SizedBox(height: 20),
+      LayoutBuilder(builder: (context, constraints) => GridView.count(
+        crossAxisCount: constraints.maxWidth >= 620 ? 3 : 2, shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(), mainAxisSpacing: 10, crossAxisSpacing: 10,
+        childAspectRatio: 1.15, children: metrics)),
+      if (adminOrManager) _AttentionSection(summary: summary),
+      _SectionTitle(worker || summary.role == UserRole.supervisor ? 'Próximas tareas' : 'Actividad reciente'),
+      if (adminOrManager) _Timeline(summary: summary) else _UpcomingTasks(summary: summary),
+      if (!worker && summary.role == UserRole.supervisor) ...[
+        _SectionTitle('Pendientes operativos'), _OperationalSummary(summary: summary),
+      ],
+      _SectionTitle('Obras'), _Projects(summary: summary),
+    ]);
+  }
+
+  void _openReport(BuildContext context) {
+    final report = summary.pendingReports.first;
+    context.push('/projects/${report.projectId}/tasks/${report.taskId}/progress-reports/${report.id}');
+  }
+
+  void _openCalendar(
+      BuildContext context, WidgetRef ref, CalendarDeadlineFilter deadline) {
+    ref.read(calendarViewModeProvider.notifier).state = CalendarViewMode.list;
+    ref.read(calendarFiltersProvider.notifier).state =
+        CalendarFilters(deadline: deadline);
+    context.push('/calendar');
   }
 }
 
-class _ProjectList extends ConsumerWidget {
-  const _ProjectList({required this.projects});
-  final List<Project> projects;
-  @override
-  Widget build(BuildContext context, WidgetRef ref) => projects.isEmpty
-      ? const AppCard(child: Text('No tienes obras asignadas.'))
-      : AppCard(
-          child: Column(
-              children: projects
-                  .take(5)
-                  .map((project) {
-                    final internal = ref.watch(
-                        projectInternalProgressProvider(project.id)).valueOrNull;
-                    final role = ref.watch(currentUserProvider)?.role;
-                    final canSeeInternal = role == UserRole.admin || role == UserRole.manager;
-                    return ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      onTap: () => context.push('/projects/${project.id}'),
-                      title: Text(canSeeInternal && internal != null
-                          ? '${project.name} · ${internal.toStringAsFixed(1)}% interno'
-                          : project.name),
-                      subtitle: Text(
-                          '${project.status.label} · entrega ${_shortDate(project.estimatedEndDate)}'),
-                      trailing: const Icon(Icons.chevron_right,
-                          color: AppColors.accent));
-                  })
-                  .toList()));
-}
-
-class _TaskList extends StatelessWidget {
-  const _TaskList(
-      {required this.tasks, required this.projects, required this.empty});
-  final List<ProjectTask> tasks;
-  final List<Project> projects;
-  final String empty;
+class DashboardMetricCard extends StatelessWidget {
+  const DashboardMetricCard({required this.title, required this.value, required this.icon, required this.subtitle, this.onTap, this.severity = DashboardMetricSeverity.normal, super.key});
+  final String title, value, subtitle;
+  final IconData icon;
+  final VoidCallback? onTap;
+  final DashboardMetricSeverity severity;
   @override
   Widget build(BuildContext context) {
-    final projectNames = {for (final p in projects) p.id: p.name};
-    final items = tasks
-        .where((task) =>
-            task.status != TaskStatus.completed &&
-            task.status != TaskStatus.cancelled)
-        .take(5)
-        .toList();
-    if (items.isEmpty) return AppCard(child: Text(empty));
-    return AppCard(
-        child: Column(
-            children: items
-                .map((task) => ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    onTap: () => context
-                        .push('/projects/${task.projectId}/tasks/${task.id}'),
-                    title: Text(task.title),
-                    subtitle: Text(
-                        '${projectNames[task.projectId] ?? 'Obra'} · vence ${_shortDate(task.dueDate)}'),
-                    trailing: Text(task.status.label,
-                        style: const TextStyle(
-                            fontSize: 10, color: AppColors.accent))))
-                .toList()));
+    final color = severity == DashboardMetricSeverity.warning ? AppColors.danger : AppColors.accent;
+    return InkWell(onTap: onTap, borderRadius: BorderRadius.circular(14), child: AppCard(child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, size: 20, color: color), const Spacer(),
+        Text(value, style: TextStyle(fontSize: 25, fontWeight: FontWeight.w800, color: color)),
+        const SizedBox(height: 2), Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11)),
+        Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10, color: AppColors.muted)),
+      ],
+    )));
   }
 }
 
-class _ReportList extends StatelessWidget {
-  const _ReportList(
-      {required this.reports, required this.projects, required this.empty});
-  final List<TaskProgressReport> reports;
-  final List<Project> projects;
-  final String empty;
+enum DashboardMetricSeverity { normal, warning }
+
+class _AttentionSection extends StatelessWidget {
+  const _AttentionSection({required this.summary});
+  final DashboardSummary summary;
   @override
   Widget build(BuildContext context) {
-    if (reports.isEmpty) return AppCard(child: Text(empty));
-    final names = {for (final p in projects) p.id: p.name};
-    return AppCard(
-        child: Column(
-            children: reports
-                .map((report) => ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    onTap: () => context.push(
-                        '/projects/${report.projectId}/tasks/${report.taskId}/progress-reports/${report.id}'),
-                    title: Text(_reportLabel(report.status)),
-                    subtitle: Text(
-                        '${names[report.projectId] ?? 'Obra'} · ${report.description}'),
-                    trailing: _StatusDot(status: report.status)))
-                .toList()));
+    final alerts = dashboardAttention(summary);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const _SectionTitle('Requieren atención'),
+      if (alerts.isEmpty) const AppCard(child: Text('No hay obras con alertas pendientes.'))
+      else AppCard(child: Column(children: alerts.map((alert) => ListTile(
+        contentPadding: EdgeInsets.zero, onTap: () => context.push('/projects/${alert.project.id}'),
+        leading: const Icon(Icons.warning_amber_rounded, color: AppColors.accent), title: Text(alert.project.name),
+        subtitle: Text(alert.message), trailing: const Icon(Icons.chevron_right, color: AppColors.accent),
+      )).toList())),
+    ]);
   }
 }
 
-class _MetricCard extends StatelessWidget {
-  const _MetricCard(
-      {required this.label,
-      required this.value,
-      required this.detail,
-      required this.color});
-  final String label, value, detail;
-  final Color color;
+class _Timeline extends StatelessWidget {
+  const _Timeline({required this.summary});
+  final DashboardSummary summary;
   @override
-  Widget build(BuildContext context) => AppCard(
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(label,
-            style: const TextStyle(fontSize: 11, color: AppColors.muted)),
-        const Spacer(),
-        Text(value,
-            style: TextStyle(
-                fontSize: 26, fontWeight: FontWeight.w800, color: color)),
-        Text(detail,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 10, color: AppColors.muted))
-      ]));
+  Widget build(BuildContext context) => summary.timeline.isEmpty
+      ? const AppCard(child: Text('Aún no hay actividad reciente.'))
+      : AppCard(child: Column(children: summary.timeline.map((event) => ListTile(
+        contentPadding: EdgeInsets.zero, onTap: () => context.push('/projects/${event.projectId}'),
+        title: Text(event.title), subtitle: Text(event.description, maxLines: 1, overflow: TextOverflow.ellipsis),
+        trailing: const Icon(Icons.chevron_right, color: AppColors.accent),
+      )).toList()));
+}
+
+class _UpcomingTasks extends StatelessWidget {
+  const _UpcomingTasks({required this.summary});
+  final DashboardSummary summary;
+  @override
+  Widget build(BuildContext context) => summary.upcomingTasks.isEmpty
+      ? const AppCard(child: Text('No tienes tareas pendientes.'))
+      : AppCard(child: Column(children: summary.upcomingTasks.map((task) => ListTile(
+        contentPadding: EdgeInsets.zero, onTap: () => context.push('/projects/${task.projectId}/tasks/${task.id}'),
+        title: Text(task.title), subtitle: Text('Vence ${_date(task.dueDate)}'),
+        trailing: const Icon(Icons.chevron_right, color: AppColors.accent),
+      )).toList()));
+}
+
+class _OperationalSummary extends StatelessWidget {
+  const _OperationalSummary({required this.summary});
+  final DashboardSummary summary;
+  @override
+  Widget build(BuildContext context) => summary.pendingOperationalReviews.isEmpty
+      ? const AppCard(child: Text('No tienes tareas operativas por revisar.'))
+      : AppCard(child: Column(children: summary.pendingOperationalReviews.take(5).map((task) => ListTile(
+        contentPadding: EdgeInsets.zero, onTap: () => context.push('/operational-tasks/${task.id}'),
+        title: Text(task.title), subtitle: const Text('Pendiente de revisión'),
+        trailing: const Icon(Icons.chevron_right, color: AppColors.accent),
+      )).toList()));
+}
+
+class _Projects extends StatelessWidget {
+  const _Projects({required this.summary});
+  final DashboardSummary summary;
+  @override
+  Widget build(BuildContext context) => summary.projects.isEmpty
+      ? AppCard(child: Text(summary.role == UserRole.worker ? 'No tienes obras asignadas.' : 'Aún no hay obras registradas.'))
+      : AppCard(child: Column(children: summary.projects.take(5).map((project) => ListTile(
+        contentPadding: EdgeInsets.zero, onTap: () => context.push('/projects/${project.id}'), title: Text(project.name),
+        subtitle: Text('${project.status.label} · entrega ${_date(project.estimatedEndDate)}'),
+        trailing: const Icon(Icons.chevron_right, color: AppColors.accent),
+      )).toList()));
+}
+
+class _DashboardError extends StatelessWidget {
+  const _DashboardError({required this.role});
+  final UserRole role;
+  @override
+  Widget build(BuildContext context) => Center(child: Padding(padding: const EdgeInsets.all(24), child: AppCard(
+    child: Column(mainAxisSize: MainAxisSize.min, children: [
+      const Icon(Icons.cloud_off_outlined, color: AppColors.muted), const SizedBox(height: 10),
+      const Text('Algunas métricas no están disponibles.'), const SizedBox(height: 8),
+      TextButton(onPressed: () => context.go('/dashboard/${role.value}'), child: const Text('Reintentar')),
+    ],
+  ))));
 }
 
 class _SectionTitle extends StatelessWidget {
   const _SectionTitle(this.text);
   final String text;
   @override
-  Widget build(BuildContext context) => Padding(
-      padding: const EdgeInsets.only(top: 24, bottom: 10),
-      child: Text(text,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)));
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.only(top: 24, bottom: 10), child: Text(text, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)));
 }
 
-class _StatusDot extends StatelessWidget {
-  const _StatusDot({required this.status});
-  final TaskProgressReportStatus status;
-  @override
-  Widget build(BuildContext context) => Icon(
-      status == TaskProgressReportStatus.approved
-          ? Icons.check_circle
-          : status == TaskProgressReportStatus.rejected
-              ? Icons.cancel
-              : Icons.pending,
-      color: status == TaskProgressReportStatus.approved
-          ? AppColors.green
-          : status == TaskProgressReportStatus.rejected
-              ? AppColors.danger
-              : AppColors.accent);
-}
-
-String _firstName(String name) =>
-    name.trim().split(RegExp(r'\s+')).firstOrNull ?? 'Usuario';
-String _shortDate(DateTime value) =>
-    '${value.day}/${value.month}/${value.year}';
-String _reportLabel(TaskProgressReportStatus status) => switch (status) {
-      TaskProgressReportStatus.pendingSupervisor => 'Pendiente de Supervisor',
-      TaskProgressReportStatus.pendingManager => 'Pendiente de Gestor',
-      TaskProgressReportStatus.pendingAdmin => 'Pendiente de Administrador',
-      TaskProgressReportStatus.approved => 'Avance aprobado',
-      TaskProgressReportStatus.rejected => 'Avance rechazado'
-    };
+String _firstName(String value) => value.trim().split(RegExp(r'\s+')).firstOrNull ?? 'Usuario';
+String _approvalSubtitle(UserRole role) => switch (role) { UserRole.admin => 'Pendientes de tu aprobación', UserRole.manager => 'Pendientes como gestor', UserRole.supervisor => 'Pendientes como supervisor', _ => 'Pendientes' };
+String _date(DateTime value) => '${value.day.toString().padLeft(2, '0')}/${value.month.toString().padLeft(2, '0')}';

@@ -6,6 +6,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_loader.dart';
 import '../../../shared/widgets/bottom_navigation.dart';
+import '../../deadlines/domain/deadline_service.dart';
 import '../../projects/domain/project.dart';
 import '../../projects/presentation/project_providers.dart';
 import '../domain/calendar_item.dart';
@@ -53,7 +54,10 @@ class CalendarPage extends ConsumerWidget {
               final filtered = allItems.where(filters.allows).toList();
               return mode == CalendarViewMode.calendar
                   ? _CalendarBody(items: filtered, projects: projects)
-                  : _ListBody(items: filtered, projects: projects);
+                  : ref.watch(calendarListRangeProvider) ==
+                          CalendarListRange.deadlines
+                      ? _DeadlineListBody(items: filtered, projects: projects)
+                      : _ListBody(items: filtered, projects: projects);
             },
           ),
         ),
@@ -96,6 +100,14 @@ class _FilterBar extends ConsumerWidget {
             ),
           ),
         ]),
+        const SizedBox(height: 8),
+        _Picker<CalendarDeadlineFilter>(
+          value: filters.deadline,
+          items: CalendarDeadlineFilter.values,
+          label: (value) => value.label,
+          onChanged: (value) => ref.read(calendarFiltersProvider.notifier).state =
+              filters.copyWith(deadline: value),
+        ),
         const SizedBox(height: 8),
         Row(children: [
           Expanded(
@@ -331,6 +343,51 @@ class _ListBody extends StatelessWidget {
   }
 }
 
+class _DeadlineListBody extends StatelessWidget {
+  const _DeadlineListBody({required this.items, required this.projects});
+  final List<CalendarItem> items;
+  final List<Project> projects;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = items.where((item) =>
+        item.deadlineStatus != DeadlineStatus.completed &&
+        item.deadlineStatus != DeadlineStatus.noDueDate);
+    final groups = <(String, List<CalendarItem>)>[
+      ('VENCIDAS', active
+          .where((item) => item.deadlineStatus == DeadlineStatus.overdue)
+          .toList()),
+      ('VENCEN HOY', active
+          .where((item) => item.deadlineStatus == DeadlineStatus.dueToday)
+          .toList()),
+      ('PRÓXIMAS', active
+          .where((item) =>
+              item.deadlineStatus == DeadlineStatus.dueSoon ||
+              item.deadlineStatus == DeadlineStatus.dueTomorrow ||
+              item.deadlineStatus == DeadlineStatus.upcoming)
+          .toList()),
+      ('PENDIENTES DE REVISIÓN', active
+          .where((item) => item.deadlineStatus == DeadlineStatus.pendingReview)
+          .toList()),
+    ];
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+      children: [
+        if (groups.every((group) => group.$2.isEmpty))
+          const _EmptyState('No tienes vencimientos pendientes.'),
+        for (final group in groups.where((group) => group.$2.isNotEmpty)) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 10, bottom: 8),
+            child: Text(group.$1,
+                style: Theme.of(context).textTheme.titleMedium),
+          ),
+          _Agenda(items: group.$2, projects: projects, empty: ''),
+        ],
+      ],
+    );
+  }
+}
+
 class _Agenda extends StatelessWidget {
   const _Agenda(
       {required this.items, required this.projects, required this.empty});
@@ -408,6 +465,14 @@ class _CalendarItemCard extends StatelessWidget {
           const SizedBox(height: 5),
           Text('${item.priority} · ${_statusLabel(item.status)}',
               style: const TextStyle(fontSize: 11, color: AppColors.muted)),
+          const SizedBox(height: 3),
+          Text(item.deadlineStatus.relativeLabel(item.dueDate),
+              style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: item.deadlineStatus.name == 'overdue'
+                      ? AppColors.danger
+                      : AppColors.accent)),
         ])),
       ])),
     );

@@ -1,5 +1,6 @@
 import '../../operational_tasks/domain/operational_task.dart';
 import '../../projects/domain/project_task.dart';
+import '../../deadlines/domain/deadline_service.dart';
 
 /// A read-only representation used by the calendar.  It is intentionally not
 /// serialized: the source collections remain `tasks` and `operational_tasks`.
@@ -15,6 +16,17 @@ enum CalendarStatusFilter {
   completed,
   rejected,
   cancelled,
+}
+
+enum CalendarDeadlineFilter { all, overdue, dueToday, upcoming }
+
+extension CalendarDeadlineFilterX on CalendarDeadlineFilter {
+  String get label => switch (this) {
+        CalendarDeadlineFilter.all => 'Todas',
+        CalendarDeadlineFilter.overdue => 'Vencidas',
+        CalendarDeadlineFilter.dueToday => 'Vencen hoy',
+        CalendarDeadlineFilter.upcoming => 'Próximas',
+      };
 }
 
 extension CalendarItemTypeFilterX on CalendarItemTypeFilter {
@@ -41,22 +53,26 @@ class CalendarFilters {
   const CalendarFilters({
     this.type = CalendarItemTypeFilter.all,
     this.status = CalendarStatusFilter.all,
+    this.deadline = CalendarDeadlineFilter.all,
     this.projectId,
   });
 
   final CalendarItemTypeFilter type;
   final CalendarStatusFilter status;
+  final CalendarDeadlineFilter deadline;
   final String? projectId;
 
   CalendarFilters copyWith({
     CalendarItemTypeFilter? type,
     CalendarStatusFilter? status,
+    CalendarDeadlineFilter? deadline,
     String? projectId,
     bool clearProject = false,
   }) =>
       CalendarFilters(
         type: type ?? this.type,
         status: status ?? this.status,
+        deadline: deadline ?? this.deadline,
         projectId: clearProject ? null : projectId ?? this.projectId,
       );
 
@@ -72,7 +88,7 @@ class CalendarFilters {
     if (projectId != null && item.projectId != projectId) {
       return false;
     }
-    return switch (status) {
+    final statusAllowed = switch (status) {
       CalendarStatusFilter.all => true,
       CalendarStatusFilter.pending => item.status == 'pending',
       CalendarStatusFilter.inProgress => item.status == 'in_progress',
@@ -81,6 +97,16 @@ class CalendarFilters {
         item.status == 'completed' || item.status == 'approved',
       CalendarStatusFilter.rejected => item.status == 'rejected',
       CalendarStatusFilter.cancelled => item.status == 'cancelled',
+    };
+    if (!statusAllowed) return false;
+    return switch (deadline) {
+      CalendarDeadlineFilter.all => true,
+      CalendarDeadlineFilter.overdue => item.deadlineStatus == DeadlineStatus.overdue,
+      CalendarDeadlineFilter.dueToday => item.deadlineStatus == DeadlineStatus.dueToday,
+      CalendarDeadlineFilter.upcoming =>
+        item.deadlineStatus == DeadlineStatus.dueSoon ||
+        item.deadlineStatus == DeadlineStatus.dueTomorrow ||
+        item.deadlineStatus == DeadlineStatus.upcoming,
     };
   }
 }
@@ -115,6 +141,12 @@ class CalendarItem {
   bool get hasSchedule => scheduledStart != null;
   String get sourceLabel =>
       sourceType == CalendarSourceType.projectTask ? 'OBRA' : 'OPERATIVA';
+  DeadlineStatus get deadlineStatus => DeadlineService.getDeadlineStatus(
+      dueDate: dueDate,
+      status: status,
+      taskType: sourceType == CalendarSourceType.projectTask
+          ? DeadlineTaskType.projectTask
+          : DeadlineTaskType.operationalTask);
 
   factory CalendarItem.fromProjectTask(ProjectTask task) => CalendarItem(
         id: 'project:${task.id}',

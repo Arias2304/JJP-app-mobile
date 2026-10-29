@@ -234,8 +234,10 @@ service cloud.firestore {
           'taskAssigned', 'taskProgressSubmitted', 'taskProgressApproved',
           'taskProgressRejected', 'progressPendingSupervisor',
           'progressPendingManager', 'progressPendingAdmin',
+          'taskDueSoon', 'taskDueToday', 'taskOverdue',
           'operationalTaskAssigned', 'operationalTaskSubmitted',
           'operationalTaskApproved', 'operationalTaskRejected',
+          'operationalTaskDueSoon', 'operationalTaskDueToday', 'operationalTaskOverdue',
           'clientProgressPublished', 'projectUpdated'
         ]
         && request.resource.data.entityType in [
@@ -254,6 +256,12 @@ service cloud.firestore {
         && request.resource.data.isRead == true
         && request.resource.data.readAt == request.time;
       allow delete: if false;
+    }
+
+    // Idempotency receipts belong exclusively to the scheduled Admin SDK job.
+    // They are not needed by the app and are therefore never client-readable.
+    match /deadline_reminders/{reminderId} {
+      allow read, create, update, delete: if false;
     }
 
     match /projects/{projectId} {

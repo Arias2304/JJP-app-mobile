@@ -1,10 +1,11 @@
 import {initializeApp} from "firebase-admin/app";
-import {FieldValue, getFirestore} from "firebase-admin/firestore";
+import {DocumentReference, FieldValue, getFirestore} from "firebase-admin/firestore";
 import {getMessaging} from "firebase-admin/messaging";
 import {getStorage} from "firebase-admin/storage";
 import * as logger from "firebase-functions/logger";
 import {onDocumentCreated} from "firebase-functions/v2/firestore";
 import {HttpsError, onCall} from "firebase-functions/v2/https";
+import {onSchedule} from "firebase-functions/v2/scheduler";
 
 initializeApp();
 
@@ -33,6 +34,145 @@ type DeviceDocument = {
   token?: unknown;
   isActive?: unknown;
 };
+
+type DeadlineSource = "projectTask" | "operationalTask";
+type ReminderType = "dueSoon24h" | "dueToday" | "overdue";
+
+const deadlineTimeZone = "America/Bogota";
+const hourMs = 60 * 60 * 1000;
+
+function timestampDate(value: unknown): Date | null {
+  return typeof value === "object" && value !== null &&
+    "toDate" in value && typeof (value as {toDate?: unknown}).toDate === "function"
+    ? (value as {toDate: () => Date}).toDate() : null;
+}
+
+function localDateKey(value: Date): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: deadlineTimeZone, year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(value);
+  const field = (name: string) => parts.find((part) => part.type === name)?.value ?? "";
+  return `${field("year")}-${field("month")}-${field("day")}`;
+}
+
+function localHour(value: Date): number {
+  const part = new Intl.DateTimeFormat("en-US", {
+    timeZone: deadlineTimeZone, hour: "2-digit", hourCycle: "h23",
+  }).formatToParts(value).find((item) => item.type === "hour")?.value;
+  return Number(part ?? "24") % 24;
+}
+
+function isTerminalDeadlineStatus(status: unknown, source: DeadlineSource): boolean {
+  if (source === "projectTask") return status === "completed" || status === "cancelled";
+  return status === "approved" || status === "cancelled" || status === "pending_review";
+}
+
+function eligibleReminder(dueDate: Date, now: Date): ReminderType | null {
+  const remaining = dueDate.getTime() - now.getTime();
+  if (remaining <= 0) return "overdue";
+  // A two-hour tolerance keeps the hourly job resilient to delayed runs.
+  if (remaining >= 23 * hourMs && remaining <= 25 * hourMs) return "dueSoon24h";
+  // The day-of reminder is sent at the start of the Bogotá business day. The
+  // gap avoids a due-soon and day-of message being generated in the same run.
+  if (localDateKey(dueDate) === localDateKey(now) && localHour(now) <= 1 &&
+      remaining > 2 * hourMs) return "dueToday";
+  return null;
+}
+
+function reminderCopy(source: DeadlineSource, type: ReminderType, title: string, due: Date) {
+  const time = new Intl.DateTimeFormat("es-CO", {
+    timeZone: deadlineTimeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).format(due);
+  const taskLabel = source === "projectTask" ? "Tu tarea" : "Tu tarea operativa";
+  if (type === "overdue") {
+    return {title: "Tarea vencida", message: `${title} está vencida.`, suffix: "Overdue"};
+  }
+  if (type === "dueToday") {
+    return {title: `${taskLabel} vence hoy`, message: `${title} vence hoy a las ${time}.`, suffix: "DueToday"};
+  }
+  return {title: `${taskLabel} vence mañana`, message: `${title} vence mañana a las ${time}.`, suffix: "DueSoon"};
+}
+
+async function createDeadlineReminder(
+  source: DeadlineSource,
+  taskReference: DocumentReference,
+  taskId: string,
+  recipientId: string,
+  reminderType: ReminderType,
+  expectedDue: Date,
+) {
+  const db = getFirestore();
+  const reminderId = `${source}_${taskId}_${reminderType}_${expectedDue.getTime()}_${recipientId}`;
+  const reminderReference = db.collection("deadline_reminders").doc(reminderId);
+  await db.runTransaction(async (transaction) => {
+    const [taskSnapshot, reminderSnapshot, userSnapshot] = await Promise.all([
+      transaction.get(taskReference), transaction.get(reminderReference),
+      transaction.get(db.collection("users").doc(recipientId)),
+    ]);
+    if (!taskSnapshot.exists || reminderSnapshot.exists || !userSnapshot.exists ||
+        userSnapshot.data()?.role === "client" || userSnapshot.data()?.isActive !== true) return;
+    const task = taskSnapshot.data()!;
+    const due = timestampDate(task.dueDate);
+    if (!due || due.getTime() !== expectedDue.getTime() ||
+        isTerminalDeadlineStatus(task.status, source)) return;
+    const currentType = eligibleReminder(due, new Date());
+    if (currentType !== reminderType) return;
+    const name = stringValue(task.title, 160) ?? "Esta tarea";
+    const copy = reminderCopy(source, reminderType, name, due);
+    const notification = db.collection("notifications").doc();
+    transaction.set(notification, {
+      userId: recipientId,
+      type: `${source === "projectTask" ? "task" : "operationalTask"}${copy.suffix}`,
+      title: copy.title,
+      message: copy.message,
+      entityType: source === "projectTask" ? "task" : "operationalTask",
+      entityId: taskId,
+      projectId: typeof task.projectId === "string" ? task.projectId : null,
+      isRead: false, readAt: null, createdAt: FieldValue.serverTimestamp(),
+      createdBySystem: true,
+      metadata: {reminderType, dueDateEpoch: due.getTime()},
+    });
+    transaction.set(reminderReference, {
+      taskType: source, taskId, userId: recipientId, reminderType,
+      dueDate: task.dueDate, dueDateEpoch: due.getTime(), notificationId: notification.id,
+      sentAt: FieldValue.serverTimestamp(),
+    });
+  });
+}
+
+async function processDeadlineCollection(collection: "tasks" | "operational_tasks", source: DeadlineSource) {
+  const db = getFirestore();
+  const now = new Date();
+  const query = await db.collection(collection)
+    .where("dueDate", ">=", new Date(now.getTime() - 48 * hourMs))
+    .where("dueDate", "<=", new Date(now.getTime() + 25 * hourMs)).get();
+  for (const snapshot of query.docs) {
+    const data = snapshot.data();
+    const due = timestampDate(data.dueDate);
+    if (!due || isTerminalDeadlineStatus(data.status, source)) continue;
+    const type = eligibleReminder(due, now);
+    if (!type) continue;
+    const recipients = source === "projectTask"
+      ? (Array.isArray(data.assignedUserIds) ? data.assignedUserIds : [])
+      : (type === "overdue" ? [data.assignedTo, data.assignedBy] : [data.assignedTo]);
+    for (const recipient of new Set(recipients.filter((value): value is string => typeof value === "string" && value.length > 0))) {
+      await createDeadlineReminder(source, snapshot.ref, snapshot.id, recipient, type, due);
+    }
+  }
+}
+
+/// Hourly backend-only evaluator. It reads only a bounded deadline window and
+/// writes a deterministic receipt before the notification, so retries cannot
+/// produce duplicate internal notifications or FCM sends.
+export const checkTaskDeadlines = onSchedule(
+  {schedule: "every 1 hours", timeZone: deadlineTimeZone, region},
+  async () => {
+    await Promise.all([
+      processDeadlineCollection("tasks", "projectTask"),
+      processDeadlineCollection("operational_tasks", "operationalTask"),
+    ]);
+  },
+);
 
 function stringValue(value: unknown, maxLength = 160): string | null {
   return typeof value === "string" && value.trim().length > 0
