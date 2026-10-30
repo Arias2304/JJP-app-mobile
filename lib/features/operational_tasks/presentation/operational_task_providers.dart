@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../core/errors/app_error_mapper.dart';
 import '../../projects/presentation/project_providers.dart';
 import '../../users/domain/user_profile.dart';
 import '../data/operational_task_repository.dart';
@@ -54,7 +55,7 @@ class OperationalTaskActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError(error, stack);
+      state = AsyncError(AppErrorMapper.map(error), stack);
       return false;
     }
   }

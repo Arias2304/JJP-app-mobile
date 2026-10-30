@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/app_error_state.dart';
 import '../../../shared/widgets/app_loader.dart';
 import '../../../shared/widgets/bottom_navigation.dart';
 import '../../deadlines/domain/deadline_service.dart';
@@ -49,7 +50,11 @@ class CalendarPage extends ConsumerWidget {
         Expanded(
           child: items.when(
             loading: () => const AppLoader(),
-            error: (error, _) => _ErrorState(error: '$error'),
+            error: (error, _) => AppErrorState(
+              error: error,
+              title: 'No fue posible cargar el calendario.',
+              onRetry: () => ref.invalidate(calendarItemsProvider),
+            ),
             data: (allItems) {
               final filtered = allItems.where(filters.allows).toList();
               return mode == CalendarViewMode.calendar
@@ -489,17 +494,6 @@ class _EmptyState extends StatelessWidget {
           child: Text(message,
               textAlign: TextAlign.center,
               style: const TextStyle(color: AppColors.muted))));
-}
-
-class _ErrorState extends StatelessWidget {
-  const _ErrorState({required this.error});
-  final String error;
-  @override
-  Widget build(BuildContext context) => Center(
-      child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text('No fue posible cargar el calendario.\n$error',
-              textAlign: TextAlign.center)));
 }
 
 const _months = [

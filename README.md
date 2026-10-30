@@ -274,6 +274,32 @@ flutter test
 firebase deploy --only firestore:rules,firestore:indexes,storage
 ```
 
+## HU 4.7: patrones de experiencia y resiliencia
+
+- `AppErrorMapper` es la única capa para convertir errores de Firebase Auth,
+  Firestore, Storage y Cloud Functions en texto para el usuario. No se debe
+  interpolar una excepción (`$error`) en pantallas, diálogos o snackbars.
+- `AppErrorState` estandariza error, mensaje seguro y **Reintentar**. Invalida
+  el provider correspondiente desde el callback de reintento.
+- `AppEmptyState` estandariza listas vacías y permite un CTA solo cuando el rol
+  puede ejecutar la acción.
+- Las acciones asíncronas deben deshabilitar su control mientras están en curso;
+  `PrimaryButton.loading` bloquea taps y muestra un indicador. Las acciones de
+  despublicar/ocultar confirman que no borran la evidencia interna.
+- Los formularios validan antes de enviar, usan teclados apropiados, recortan
+  texto al persistir y presentan mensajes junto al campo o en un único
+  `SnackBar`.
+
+### Smoke test manual
+
+Verifica por cada rol el inicio, navegación a sus rutas permitidas, carga de
+listas, estado vacío y logout. Para Admin prueba además crear obra, aprobar un
+avance y publicar/ocultar contenido; para Gestor y Supervisor revisa tareas,
+calendario y aprobaciones; para Trabajador registra un avance; para Cliente
+abre obra, progreso publicado y galería. Simula red limitada, `permission-denied`,
+un documento eliminado y una imagen inexistente: la UI debe mostrar un mensaje
+amigable, sin detalles técnicos, y reintento cuando aplique.
+
 ## HU 4.5: vencimientos y recordatorios
 
 `DeadlineService` deriva el vencimiento en memoria, sin persistir `isOverdue`.

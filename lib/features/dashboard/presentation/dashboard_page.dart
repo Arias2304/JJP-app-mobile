@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/app_error_state.dart';
 import '../../../shared/widgets/bottom_navigation.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../../calendar/domain/calendar_item.dart';
@@ -43,7 +44,7 @@ class _RoleDashboard extends ConsumerWidget {
     final summary = ref.watch(dashboardSummaryProvider);
     return summary.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (_, __) => _DashboardError(role: role),
+      error: (error, _) => _DashboardError(role: role, error: error),
       data: (data) => _DashboardContent(summary: data, user: user),
     );
   }
@@ -249,16 +250,15 @@ class _Projects extends StatelessWidget {
 }
 
 class _DashboardError extends StatelessWidget {
-  const _DashboardError({required this.role});
+  const _DashboardError({required this.role, required this.error});
   final UserRole role;
+  final Object error;
   @override
-  Widget build(BuildContext context) => Center(child: Padding(padding: const EdgeInsets.all(24), child: AppCard(
-    child: Column(mainAxisSize: MainAxisSize.min, children: [
-      const Icon(Icons.cloud_off_outlined, color: AppColors.muted), const SizedBox(height: 10),
-      const Text('Algunas métricas no están disponibles.'), const SizedBox(height: 8),
-      TextButton(onPressed: () => context.go('/dashboard/${role.value}'), child: const Text('Reintentar')),
-    ],
-  ))));
+  Widget build(BuildContext context) => AppErrorState(
+        error: error,
+        title: 'Algunas métricas no están disponibles.',
+        onRetry: () => context.go('/dashboard/${role.value}'),
+      );
 }
 
 class _SectionTitle extends StatelessWidget {

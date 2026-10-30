@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/errors/app_error_mapper.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_loader.dart';
 import '../../../shared/widgets/bottom_navigation.dart';
@@ -1701,7 +1702,7 @@ class _ErrorBody extends StatelessWidget {
   Widget build(BuildContext context) => Center(
       child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text('No fue posible cargar la información.\n$message',
+          child: Text('No fue posible cargar la información.\n${AppErrorMapper.message(message)}',
               textAlign: TextAlign.center)));
 }
 
@@ -1711,7 +1712,7 @@ class _ErrorText extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
       padding: const EdgeInsets.only(top: 12),
-      child: Text(message,
+      child: Text(AppErrorMapper.message(message),
           style: const TextStyle(color: AppColors.danger, fontSize: 12)));
 }
 

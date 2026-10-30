@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/errors/app_error_mapper.dart';
 import '../../projects/domain/project_task.dart';
 import '../../projects/presentation/project_providers.dart';
 import '../../users/domain/user_profile.dart';
@@ -67,7 +68,7 @@ class TaskCommentActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(error, stack);
+      state = AsyncError<void>(AppErrorMapper.map(error), stack);
       return false;
     }
   }

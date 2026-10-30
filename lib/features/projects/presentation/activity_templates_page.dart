@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/errors/app_error_mapper.dart';
 import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/app_empty_state.dart';
+import '../../../shared/widgets/app_error_state.dart';
 import '../../../shared/widgets/app_loader.dart';
 import '../domain/activity_template.dart';
 import 'project_providers.dart';
@@ -25,9 +28,19 @@ class ActivityTemplatesPage extends ConsumerWidget {
       ),
       body: templates.when(
         loading: () => const AppLoader(),
-        error: (error, _) => Center(child: Text('No fue posible cargar el catálogo.\n$error')),
+        error: (error, _) => AppErrorState(
+          error: error,
+          title: 'No fue posible cargar el catálogo.',
+          onRetry: () => ref.invalidate(activityTemplatesProvider),
+        ),
         data: (items) => items.isEmpty
-            ? const Center(child: Text('Aún no hay actividades estándar configuradas.', style: TextStyle(color: AppColors.muted)))
+            ? AppEmptyState(
+                message: 'Aún no hay actividades estándar configuradas.',
+                actionLabel: 'Crear actividad',
+                onAction: action.isLoading
+                    ? null
+                    : () => _showTemplateEditor(context, ref: ref),
+              )
             : ListView.separated(
                 padding: const EdgeInsets.fromLTRB(18, 18, 18, 96),
                 itemCount: items.length,
@@ -84,7 +97,10 @@ Future<void> _showTemplateEditor(BuildContext context, {required WidgetRef ref, 
       : await controller.update(template, result);
   if (context.mounted && !success) {
     final error = ref.read(activityTemplateActionProvider).error;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error?.toString() ?? 'No se pudo guardar la actividad.')));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(error == null
+            ? 'No se pudo guardar la actividad.'
+            : AppErrorMapper.message(error))));
   }
 }
 

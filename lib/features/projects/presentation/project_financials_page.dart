@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/app_empty_state.dart';
+import '../../../shared/widgets/app_error_state.dart';
 import '../../../shared/widgets/app_loader.dart';
 import '../../users/domain/user_profile.dart';
 import '../domain/project.dart';
@@ -41,10 +43,19 @@ class _ProjectFinancialsPageState extends ConsumerState<ProjectFinancialsPage> {
     final user = ref.watch(currentUserProvider);
     return project.when(
       loading: () => const Scaffold(body: AppLoader()),
-      error: (error, _) => Scaffold(body: Center(child: Text('$error'))),
+      error: (error, _) => Scaffold(
+        body: AppErrorState(
+          error: error,
+          title: 'No fue posible cargar la obra.',
+          onRetry: () => ref.invalidate(projectProvider(widget.projectId)),
+        ),
+      ),
       data: (item) {
         if (item == null || user == null) {
-          return const Scaffold(body: Center(child: Text('Obra no disponible.')));
+          return const Scaffold(
+              body: AppEmptyState(
+                  message: 'Esta información ya no está disponible.',
+                  icon: Icons.find_in_page_outlined));
         }
         final allowed = user.role == UserRole.admin ||
             (user.role == UserRole.manager && item.managerId == user.uid);

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/app_error_state.dart';
 import '../domain/task_activity.dart';
 import 'task_history_providers.dart';
 
@@ -23,8 +24,11 @@ class TaskHistorySection extends ConsumerWidget {
               child: Padding(
                   padding: EdgeInsets.all(16),
                   child: CircularProgressIndicator())),
-          error: (error, _) => AppCard(
-              child: Text('No fue posible cargar el historial.\n$error')),
+          error: (error, _) => AppErrorState(
+            error: error,
+            title: 'No fue posible cargar el historial.',
+            onRetry: () => ref.invalidate(taskActivityProvider(taskId)),
+          ),
           data: (items) => items.isEmpty
               ? const AppCard(child: Text('Aún no hay actividad registrada.'))
               : Container(

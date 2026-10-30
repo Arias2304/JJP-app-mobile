@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/notification_navigation_service.dart';
 import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/app_empty_state.dart';
+import '../../../shared/widgets/app_error_state.dart';
 import '../../../shared/widgets/bottom_navigation.dart';
 import '../domain/app_notification.dart';
 import 'notification_providers.dart';
@@ -32,14 +34,13 @@ class NotificationsPage extends ConsumerWidget {
       ),
       body: notifications.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (_, __) => const Center(
-            child: Padding(
-          padding: EdgeInsets.all(24),
-          child: Text(
-              'No fue posible cargar las notificaciones. Inténtalo de nuevo.'),
-        )),
+        error: (error, _) => AppErrorState(
+          error: error,
+          title: 'No fue posible cargar las notificaciones.',
+          onRetry: () => ref.invalidate(notificationsProvider),
+        ),
         data: (items) => items.isEmpty
-            ? const Center(child: Text('No tienes notificaciones por ahora.'))
+            ? const AppEmptyState(message: 'No tienes notificaciones.')
             : ListView.separated(
                 padding: const EdgeInsets.all(16),
                 itemCount: items.length,

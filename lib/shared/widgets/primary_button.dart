@@ -13,10 +13,14 @@ class PrimaryButton extends StatelessWidget {
   final bool loading;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 54,
-        width: double.infinity,
-        child: ElevatedButton(
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        enabled: onPressed != null && !loading,
+        label: loading ? '$label, procesando' : label,
+        child: SizedBox(
+          height: 54,
+          width: double.infinity,
+          child: ElevatedButton(
           onPressed: loading ? null : onPressed,
           style: ElevatedButton.styleFrom(
             backgroundColor: AppColors.primary,
@@ -35,6 +39,7 @@ class PrimaryButton extends StatelessWidget {
               : Text(label,
                   style: const TextStyle(
                       fontWeight: FontWeight.w700, fontSize: 15)),
+          ),
         ),
       );
 }

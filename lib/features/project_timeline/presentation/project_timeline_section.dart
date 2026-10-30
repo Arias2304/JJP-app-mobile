@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/app_error_state.dart';
 import '../domain/project_timeline_event.dart';
 import '../data/project_timeline_repository.dart';
 import 'project_timeline_providers.dart';
@@ -33,7 +34,11 @@ class ProjectTimelineSection extends ConsumerWidget {
       const SizedBox(height: 8),
       events.when(
         loading: () => const Center(child: Padding(padding: EdgeInsets.all(18), child: CircularProgressIndicator())),
-        error: (error, _) => Text('No fue posible cargar el historial: $error'),
+        error: (error, _) => AppErrorState(
+          error: error,
+          title: 'No fue posible cargar el historial.',
+          onRetry: () => ref.invalidate(projectTimelineProvider(projectId)),
+        ),
         data: (firstPage) {
           final seen = firstPage.map((event) => event.id).toSet();
           final all = [...firstPage, ...extra.where((event) => !seen.contains(event.id))];

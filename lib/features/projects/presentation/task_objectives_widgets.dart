@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/errors/app_error_mapper.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../domain/project.dart';
 import '../domain/project_task.dart';
@@ -189,8 +190,8 @@ class TaskObjectivesSection extends ConsumerWidget {
           loading: () => const SizedBox(
               height: 48,
               child: Center(child: CircularProgressIndicator(strokeWidth: 2))),
-          error: (error, _) =>
-              Text('$error', style: const TextStyle(color: AppColors.danger)),
+          error: (error, _) => Text(AppErrorMapper.message(error),
+              style: const TextStyle(color: AppColors.danger)),
           data: (items) {
             final total = TaskObjectiveCalculation.totalSavedWeight(items);
             final valid =

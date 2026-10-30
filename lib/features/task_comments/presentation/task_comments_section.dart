@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/errors/app_error_mapper.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../projects/domain/project_task.dart';
 import '../../projects/presentation/project_providers.dart';
@@ -41,7 +42,7 @@ class TaskCommentsSection extends ConsumerWidget {
           loading: () => const Padding(
               padding: EdgeInsets.all(18), child: CircularProgressIndicator()),
           error: (error, _) => AppCard(
-              child: Text('No fue posible cargar los comentarios.\n$error',
+              child: Text('No fue posible cargar los comentarios.\n${AppErrorMapper.message(error)}',
                   style: const TextStyle(color: AppColors.danger))),
           data: (items) => items.isEmpty
               ? const AppCard(
@@ -134,8 +135,8 @@ class _ThreadSheetState extends ConsumerState<_ThreadSheet> {
         maxChildSize: .95,
         builder: (context, scrollController) => comments.when(
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, _) =>
-              Center(child: Text('No fue posible abrir el hilo.\n$error')),
+          error: (error, _) => Center(
+              child: Text('No fue posible abrir el hilo.\n${AppErrorMapper.message(error)}')),
           data: (items) {
             if (items.isEmpty) {
               return const Center(
@@ -412,7 +413,7 @@ void _showResult(BuildContext context, bool ok, String success) {
       .read(taskCommentActionProvider);
   final message = ok
       ? success
-      : state.whenOrNull(error: (error, _) => '$error') ??
+      : state.whenOrNull(error: (error, _) => AppErrorMapper.message(error)) ??
           'No fue posible completar la acciÃ³n.';
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
 }

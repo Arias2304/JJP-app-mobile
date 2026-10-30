@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/errors/app_error_mapper.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../progress_reports/domain/task_progress_report.dart';
 import '../../progress_reports/presentation/progress_report_providers.dart';
@@ -250,7 +251,34 @@ class _PublishedMediaCard extends ConsumerWidget {
           ]),
       ]));
   Future<void> _hide(BuildContext context, WidgetRef ref) async {
-    await ref.read(clientProjectMediaRepositoryProvider).unpublishMedia(media);
+    final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+              title: const Text('¿Ocultar fotografía?'),
+              content: const Text(
+                  'El cliente dejará de ver este contenido. La evidencia interna no será eliminada.'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(dialog, false),
+                    child: const Text('Cancelar')),
+                FilledButton(
+                    onPressed: () => Navigator.pop(dialog, true),
+                    child: const Text('Ocultar')),
+              ],
+            ));
+    if (confirmed != true || !context.mounted) return;
+    try {
+      await ref.read(clientProjectMediaRepositoryProvider).unpublishMedia(media);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Fotografía oculta.')));
+      }
+    } catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(AppErrorMapper.message(error))));
+      }
+    }
   }
 
   Future<void> _edit(BuildContext context, WidgetRef ref) async {
@@ -283,10 +311,17 @@ class _PublishedMediaCard extends ConsumerWidget {
                       child: const Text('Guardar'))
                 ]));
     if (accepted == true) {
-      await ref.read(clientProjectMediaRepositoryProvider).updateMedia(media,
-          title: title.text,
-          description: description.text,
-          order: int.tryParse(order.text) ?? media.order);
+      try {
+        await ref.read(clientProjectMediaRepositoryProvider).updateMedia(media,
+            title: title.text.trim(),
+            description: description.text.trim(),
+            order: int.tryParse(order.text) ?? media.order);
+      } catch (error) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(AppErrorMapper.message(error))));
+        }
+      }
     }
   }
 }

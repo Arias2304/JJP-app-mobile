@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../../../core/errors/app_error_mapper.dart';
+
 import '../../auth/presentation/auth_providers.dart';
 import '../../users/data/user_repository.dart';
 import '../../users/domain/user_profile.dart';
@@ -150,7 +152,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return id;
     } catch (error, stack) {
-      state = AsyncError<void>(error, stack);
+      state = AsyncError<void>(AppErrorMapper.map(error), stack);
       return null;
     }
   }
@@ -166,7 +168,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(error, stack);
+      state = AsyncError<void>(AppErrorMapper.map(error), stack);
       return false;
     }
   }
@@ -187,7 +189,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(error, stack);
+      state = AsyncError<void>(AppErrorMapper.map(error), stack);
       return false;
     }
   }
@@ -206,7 +208,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(error, stack);
+      state = AsyncError<void>(AppErrorMapper.map(error), stack);
       return false;
     }
   }
@@ -223,7 +225,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(error, stack);
+      state = AsyncError<void>(AppErrorMapper.map(error), stack);
       return false;
     }
   }
@@ -239,7 +241,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(error, stack);
+      state = AsyncError<void>(AppErrorMapper.map(error), stack);
       return false;
     }
   }
@@ -255,7 +257,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(error, stack);
+      state = AsyncError<void>(AppErrorMapper.map(error), stack);
       return false;
     }
   }
@@ -274,7 +276,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(error, stack);
+      state = AsyncError<void>(AppErrorMapper.map(error), stack);
       return false;
     }
   }
@@ -290,7 +292,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(error, stack);
+      state = AsyncError<void>(AppErrorMapper.map(error), stack);
       return false;
     }
   }
@@ -310,7 +312,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(error, stack);
+      state = AsyncError<void>(AppErrorMapper.map(error), stack);
       return false;
     }
   }
@@ -339,7 +341,7 @@ class ProjectFinancialsActionController extends StateNotifier<AsyncValue<void>> 
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(error, stack);
+      state = AsyncError<void>(AppErrorMapper.map(error), stack);
       return false;
     }
   }
@@ -367,7 +369,7 @@ class ActivityTemplateActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(error, stack);
+      state = AsyncError<void>(AppErrorMapper.map(error), stack);
       return false;
     }
   }
@@ -399,7 +401,7 @@ class TaskObjectiveActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(error, stack);
+      state = AsyncError<void>(AppErrorMapper.map(error), stack);
       return false;
     }
   }

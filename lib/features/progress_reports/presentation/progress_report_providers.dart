@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../core/errors/app_error_mapper.dart';
 import '../../projects/domain/project_task.dart';
 import '../../projects/presentation/project_providers.dart';
 import '../../users/domain/user_profile.dart';
@@ -77,7 +78,7 @@ class ReportReviewActionController extends StateNotifier<AsyncValue<void>> {
       await action(actor);
       state = const AsyncData<void>(null);
     } catch (error, stack) {
-      state = AsyncError<void>(error, stack);
+      state = AsyncError<void>(AppErrorMapper.map(error), stack);
       rethrow;
     }
   }
@@ -168,10 +169,8 @@ class ProgressReportActionController
 
   String _messageFor(Object error) {
     if (error is StateError) return error.message;
-    if (error is ArgumentError) {
-      return error.message?.toString() ?? 'Datos inválidos.';
-    }
-    return 'No fue posible enviar el avance. Revisa tu conexión e inténtalo nuevamente.';
+    if (error is ArgumentError) return 'Revisa los datos ingresados.';
+    return AppErrorMapper.message(error);
   }
 }
 

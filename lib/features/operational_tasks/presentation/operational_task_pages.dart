@@ -7,6 +7,8 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/app_empty_state.dart';
+import '../../../shared/widgets/app_error_state.dart';
 import '../../../shared/widgets/app_loader.dart';
 import '../../../shared/widgets/bottom_navigation.dart';
 import '../../projects/domain/project.dart';
@@ -63,23 +65,26 @@ class _TaskListView extends ConsumerWidget {
     final names = {for (final project in projects) project.id: project.name};
     return tasks.when(
       loading: () => const AppLoader(),
-      error: (error, _) => Center(
-          child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text('No fue posible cargar las tareas.\n$error',
-                  textAlign: TextAlign.center))),
+      error: (error, _) => AppErrorState(
+        error: error,
+        title: 'No fue posible cargar las tareas.',
+        onRetry: () => ref.invalidate(
+            assigned ? assignedOperationalTasksProvider : myOperationalTasksProvider),
+      ),
       data: (items) {
         final groups = <OperationalTaskStatus, List<OperationalTask>>{};
         for (final task in items) {
           (groups[task.status] ??= []).add(task);
         }
-        if (items.isEmpty)
-          return Center(
-              child: Text(
-                  assigned
-                      ? 'No has asignado tareas operativas.'
-                      : 'No tienes tareas operativas asignadas.',
-                  style: const TextStyle(color: AppColors.muted)));
+        if (items.isEmpty) {
+          return AppEmptyState(
+            message: assigned
+                ? 'No has asignado tareas operativas.'
+                : 'No tienes tareas operativas asignadas.',
+            actionLabel: assigned ? 'Crear tarea' : null,
+            onAction: assigned ? () => context.push('/operational-tasks/create') : null,
+          );
+        }
         return ListView(padding: const EdgeInsets.all(18), children: [
           if (assigned &&
               items.any(

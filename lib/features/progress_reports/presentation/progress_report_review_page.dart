@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/errors/app_error_mapper.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_loader.dart';
 import '../../projects/domain/project_task.dart';
@@ -309,7 +310,9 @@ class _ReviewPageState extends ConsumerState<ProgressReportReviewPage> {
       if (mounted) _toast('Revision guardada.');
     } catch (error) {
       if (mounted) {
-        _toast(error is ArgumentError ? '${error.message}' : '$error');
+        _toast(error is ArgumentError
+            ? 'Revisa los datos ingresados.'
+            : AppErrorMapper.message(error));
       }
     } finally {
       if (mounted) setState(() => _saving = false);

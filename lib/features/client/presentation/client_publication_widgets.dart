@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/errors/app_error_mapper.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../projects/domain/project.dart';
 import '../../projects/domain/project_activity.dart';
@@ -145,7 +146,7 @@ class _ClientStatusPublicationCardState
     } catch (error) {
       if (context.mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$error')));
+            .showSnackBar(SnackBar(content: Text(AppErrorMapper.message(error))));
       }
     } finally {
       if (mounted) {
@@ -155,14 +156,24 @@ class _ClientStatusPublicationCardState
   }
 }
 
-class ClientMilestonePublicationCard extends ConsumerWidget {
+class ClientMilestonePublicationCard extends ConsumerStatefulWidget {
   const ClientMilestonePublicationCard(
       {required this.project, required this.activity, super.key});
   final Project project;
   final ProjectActivity activity;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ClientMilestonePublicationCard> createState() =>
+      _ClientMilestonePublicationCardState();
+}
+
+class _ClientMilestonePublicationCardState
+    extends ConsumerState<ClientMilestonePublicationCard> {
+  bool _saving = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final activity = widget.activity;
     final milestone = ref.watch(clientMilestoneProvider(activity.id));
     final published = milestone.valueOrNull?.isPublished == true;
     final complete = activity.status.value == 'completed';
@@ -176,29 +187,60 @@ class ClientMilestonePublicationCard extends ConsumerWidget {
               ? 'Visible para el cliente'
               : 'No visible para el cliente')),
       TextButton(
-        onPressed: complete ? () => _change(context, ref, !published) : null,
-        child: Text(published ? 'Despublicar' : 'Publicar'),
+        onPressed: complete && !_saving
+            ? () => _change(context, !published)
+            : null,
+        child: _saving
+            ? const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2))
+            : Text(published ? 'Despublicar' : 'Publicar'),
       ),
     ]));
   }
 
-  Future<void> _change(
-      BuildContext context, WidgetRef ref, bool publish) async {
+  Future<void> _change(BuildContext context, bool publish) async {
     final user = ref.read(currentUserProvider);
-    if (user == null) {
-      return;
+    if (user == null || _saving) return;
+    if (!publish) {
+      final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+                title: const Text('¿Despublicar actividad?'),
+                content: const Text(
+                    'El cliente dejará de ver este contenido. La información interna no será eliminada.'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(dialog, false),
+                      child: const Text('Cancelar')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(dialog, true),
+                      child: const Text('Despublicar')),
+                ],
+              ));
+      if (confirmed != true || !mounted) return;
     }
+    setState(() => _saving = true);
     try {
       await ref.read(clientProjectRepositoryProvider).setMilestonePublished(
-          project: project,
-          activity: activity,
+          project: widget.project,
+          activity: widget.activity,
           isPublished: publish,
           actor: user);
-    } catch (error) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$error')));
+      if (mounted) {
+        ScaffoldMessenger.of(this.context).showSnackBar(SnackBar(
+            content: Text(publish
+                ? 'Actividad publicada para el cliente.'
+                : 'Actividad despublicada.')));
       }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(this.context)
+            .showSnackBar(SnackBar(content: Text(AppErrorMapper.message(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 }

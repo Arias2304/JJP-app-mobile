@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/app_empty_state.dart';
+import '../../../shared/widgets/app_error_state.dart';
 import '../../../shared/widgets/app_loader.dart';
 import '../domain/client_project.dart';
 import '../domain/client_project_status.dart';
@@ -26,9 +28,13 @@ class ClientProjectsPage extends ConsumerWidget {
           projects.when(
             loading: () => const Center(child: Padding(
               padding: EdgeInsets.all(32), child: CircularProgressIndicator())),
-            error: (error, _) => AppCard(child: Text('No fue posible cargar tus obras.\n$error')),
+            error: (error, _) => AppErrorState(
+              error: error,
+              title: 'No fue posible cargar tus obras.',
+              onRetry: () => ref.invalidate(clientProjectsProvider),
+            ),
             data: (items) => items.isEmpty
-                ? const AppCard(child: Text('Aún no tienes una obra asignada.'))
+                ? const AppEmptyState(message: 'Aún no tienes una obra asignada.')
                 : Column(children: items.map((item) => _ClientProjectCard(project: item)).toList()),
           ),
     ]);
@@ -44,9 +50,20 @@ class ClientProjectDetailPage extends ConsumerWidget {
     final project = ref.watch(clientProjectProvider(projectId));
     return project.when(
       loading: () => const Scaffold(body: AppLoader()),
-      error: (error, _) => Scaffold(body: Center(child: Text('No fue posible cargar la obra.\n$error'))),
+      error: (error, _) => Scaffold(
+        body: AppErrorState(
+          error: error,
+          title: 'No fue posible cargar la obra.',
+          onRetry: () => ref.invalidate(clientProjectProvider(projectId)),
+        ),
+      ),
       data: (item) => item == null
-          ? const Scaffold(body: Center(child: Text('Esta obra no está disponible.')))
+          ? const Scaffold(
+              body: AppEmptyState(
+                message: 'Esta información ya no está disponible.',
+                icon: Icons.find_in_page_outlined,
+              ),
+            )
           : Scaffold(
               appBar: AppBar(title: const Text('Tu obra')),
               body: _ClientProjectDetailBody(project: item),

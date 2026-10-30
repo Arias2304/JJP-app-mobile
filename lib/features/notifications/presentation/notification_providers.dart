@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/errors/app_error_mapper.dart';
 import '../../projects/presentation/project_providers.dart';
 import '../data/notification_repository.dart';
 import '../domain/app_notification.dart';
@@ -37,7 +38,7 @@ class NotificationActionsController extends StateNotifier<AsyncValue<void>> {
       await action();
       state = const AsyncData(null);
     } catch (error, stackTrace) {
-      state = AsyncError(error, stackTrace);
+      state = AsyncError(AppErrorMapper.map(error), stackTrace);
       rethrow;
     }
   }
