@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../projects/presentation/project_providers.dart';
+import '../../users/domain/user_profile.dart';
 import '../data/calendar_repository.dart';
 import '../domain/calendar_item.dart';
 
@@ -12,7 +13,7 @@ extension CalendarListRangeX on CalendarListRange {
   String get label => switch (this) {
         CalendarListRange.today => 'Hoy',
         CalendarListRange.next7Days => 'Próximos 7 días',
-    CalendarListRange.deadlines => 'Pendientes',
+        CalendarListRange.deadlines => 'Pendientes',
         CalendarListRange.all => 'Todas',
       };
 }
@@ -73,12 +74,18 @@ final calendarRangeProvider =
 final calendarItemsProvider =
     StreamProvider.autoDispose<List<CalendarItem>>((ref) {
   final actor = ref.watch(currentUserProvider);
-  final projects = ref.watch(projectsProvider).valueOrNull ?? const [];
   final range = ref.watch(calendarRangeProvider);
   if (actor == null) return Stream.value(const []);
+  // Workers do not have read access to administrative project documents.
+  // Their task views already include the safe project label needed here.
+  final projectIds = actor.role == UserRole.worker
+      ? const <String>[]
+      : (ref.watch(projectsProvider).valueOrNull ?? const [])
+          .map((project) => project.id)
+          .toList();
   return ref.watch(calendarRepositoryProvider).watchItemsForRange(
         actor: actor,
-        accessibleProjectIds: projects.map((project) => project.id).toList(),
+        accessibleProjectIds: projectIds,
         start: range.start,
         end: range.end,
       );

@@ -33,4 +33,8 @@ void main() {
         isActive: true);
     expect(accessForProfile(profile).status, AccessStatus.restricted);
   });
+
+  test('un error temporal de perfil no se interpreta como acceso denegado', () {
+    expect(const AccessState.unavailable().status, AccessStatus.unavailable);
+  });
 }

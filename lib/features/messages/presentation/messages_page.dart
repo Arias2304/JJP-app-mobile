@@ -2,15 +2,14 @@ import 'package:flutter/material.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../shared/widgets/app_card.dart';
-import '../../../shared/widgets/bottom_navigation.dart';
+import '../../../shared/widgets/app_navigation_drawer.dart';
 
 class MessagesPage extends StatelessWidget {
   const MessagesPage({super.key});
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        bottomNavigationBar: const JjpBottomNavigation(),
-        appBar: AppBar(title: const Text('Mensajes')),
+  Widget build(BuildContext context) => AppNavigationScaffold(
+        title: 'Mensajes',
         body: Padding(
           padding: const EdgeInsets.all(18),
           child: Column(

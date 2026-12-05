@@ -25,6 +25,8 @@ class FirestoreDashboardRepository implements DashboardRepository {
 
   CollectionReference<Map<String, dynamic>> get _tasks =>
       _firestore.collection('tasks');
+  CollectionReference<Map<String, dynamic>> get _workerTaskViews =>
+      _firestore.collection('worker_task_views');
   CollectionReference<Map<String, dynamic>> get _reports =>
       _firestore.collection('task_progress_reports');
   CollectionReference<Map<String, dynamic>> get _timeline =>
@@ -42,8 +44,10 @@ class FirestoreDashboardRepository implements DashboardRepository {
       case UserRole.admin:
         query = _tasks.orderBy('dueDate').limit(100);
       case UserRole.worker:
-        query = _tasks
-            .where('assignedUserIds', arrayContains: actor.uid)
+        // The internal task document contains financial/aggregate fields.
+        // Workers only receive the server-maintained execution projection.
+        query = _workerTaskViews
+            .where('workerId', isEqualTo: actor.uid)
             .orderBy('dueDate')
             .limit(50);
       case UserRole.supervisor:

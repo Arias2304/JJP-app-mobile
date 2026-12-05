@@ -6,3 +6,11 @@ build/
 .flutter-plugins-dependencies
 android/.gradle/
 android/local.properties
+# Local QA signing material. Keep the keystore and passwords in the approved
+# secret store; neither belongs in source control.
+android/qa-signing.properties
+android/app/qa-release.keystore
+
+# Local logs and analyzer output
+*.log
+analysis-out.txt

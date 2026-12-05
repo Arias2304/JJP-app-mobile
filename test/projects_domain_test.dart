@@ -46,15 +46,19 @@ void main() {
               user('admin', UserRole.admin), project()),
           isTrue);
     });
-    test('supervisor solo puede editar su obra', () {
+    test('supervisor no puede editar datos generales, pero gestiona su equipo', () {
       expect(
           ProjectPolicy.canEditProject(
               user('supervisor', UserRole.supervisor), project()),
-          isTrue);
+          isFalse);
       expect(
           ProjectPolicy.canEditProject(
               user('other', UserRole.supervisor), project()),
           isFalse);
+      expect(
+          ProjectPolicy.canManageProjectTeam(
+              user('supervisor', UserRole.supervisor), project()),
+          isTrue);
     });
     test('gestor solo administra la estructura de su propia obra', () {
       expect(
@@ -64,6 +68,14 @@ void main() {
       expect(
           ProjectPolicy.canManageTasks(
               user('other', UserRole.manager), project()),
+          isFalse);
+      expect(
+          ProjectPolicy.canConfigureWeights(
+              user('manager', UserRole.manager), project()),
+          isTrue);
+      expect(
+          ProjectPolicy.canConfigureWeights(
+              user('supervisor', UserRole.supervisor), project()),
           isFalse);
     });
     test('worker y client solo ven obras de las que son miembros', () {

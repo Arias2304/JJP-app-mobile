@@ -9,6 +9,7 @@ import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_loader.dart';
 import '../../../shared/widgets/primary_button.dart';
 import '../../projects/domain/project_task.dart';
+import '../../projects/domain/project.dart';
 import '../../projects/domain/task_objective.dart';
 import '../../projects/presentation/project_providers.dart';
 import '../domain/task_progress_report.dart';
@@ -46,7 +47,11 @@ class _RegisterProgressReportPageState
 
   @override
   Widget build(BuildContext context) {
-    final project = ref.watch(projectProvider(widget.projectId));
+    final user = ref.watch(currentUserProvider);
+    final isWorker = user?.role?.name == 'worker';
+    final project = isWorker
+        ? const AsyncData<Project?>(null)
+        : ref.watch(projectProvider(widget.projectId));
     final task = ref.watch(taskProvider(widget.taskId));
     final objectives = ref.watch(taskObjectivesProvider(widget.taskId));
     final action = ref.watch(progressReportActionProvider);
@@ -55,7 +60,6 @@ class _RegisterProgressReportPageState
     }
     final projectValue = project.valueOrNull;
     final taskValue = task.valueOrNull;
-    final user = ref.watch(currentUserProvider);
     final activeObjectives = (objectives.valueOrNull ?? const <TaskObjective>[])
         .where((objective) => objective.status != TaskObjectiveStatus.completed)
         .toList();
@@ -71,7 +75,7 @@ class _RegisterProgressReportPageState
         taskValue.assignedUserIds.contains(user?.uid) &&
         taskValue.status != TaskStatus.cancelled &&
         taskValue.status != TaskStatus.completed;
-    if (projectValue == null || taskValue == null || !allowed) {
+    if (taskValue == null || !allowed) {
       return Scaffold(
         appBar: AppBar(title: const Text('Registrar avance')),
         body: const Center(
@@ -90,7 +94,9 @@ class _RegisterProgressReportPageState
         child: ListView(
           padding: const EdgeInsets.all(18),
           children: [
-            _ContextField(label: 'OBRA', value: projectValue.name),
+            _ContextField(
+                label: 'OBRA',
+                value: taskValue.projectName ?? projectValue?.name ?? 'Obra asignada'),
             const SizedBox(height: 12),
             _ContextField(label: 'TAREA', value: taskValue.title),
             const SizedBox(height: 18),

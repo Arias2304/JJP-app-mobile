@@ -29,6 +29,9 @@ class UserProfile {
     required this.isActive,
     this.createdAt,
     this.updatedAt,
+    this.createdBy,
+    this.phoneNumber,
+    this.lastLoginAt,
   });
 
   final String uid;
@@ -38,6 +41,9 @@ class UserProfile {
   final bool isActive;
   final Timestamp? createdAt;
   final Timestamp? updatedAt;
+  final String? createdBy;
+  final String? phoneNumber;
+  final Timestamp? lastLoginAt;
 
   factory UserProfile.fromFirestore(
       DocumentSnapshot<Map<String, dynamic>> doc) {
@@ -50,6 +56,9 @@ class UserProfile {
       isActive: data['isActive'] as bool? ?? false,
       createdAt: data['createdAt'] as Timestamp?,
       updatedAt: data['updatedAt'] as Timestamp?,
+      createdBy: data['createdBy'] as String?,
+      phoneNumber: data['phoneNumber'] as String?,
+      lastLoginAt: data['lastLoginAt'] as Timestamp?,
     );
   }
 }

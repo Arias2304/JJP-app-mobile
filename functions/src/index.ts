@@ -1,9 +1,10 @@
 import {initializeApp} from "firebase-admin/app";
-import {DocumentReference, FieldValue, getFirestore} from "firebase-admin/firestore";
+import {getAuth} from "firebase-admin/auth";
+import {DocumentReference, FieldPath, FieldValue, getFirestore} from "firebase-admin/firestore";
 import {getMessaging} from "firebase-admin/messaging";
 import {getStorage} from "firebase-admin/storage";
 import * as logger from "firebase-functions/logger";
-import {onDocumentCreated} from "firebase-functions/v2/firestore";
+import {onDocumentCreated, onDocumentWritten} from "firebase-functions/v2/firestore";
 import {HttpsError, onCall} from "firebase-functions/v2/https";
 import {onSchedule} from "firebase-functions/v2/scheduler";
 
@@ -40,6 +41,111 @@ type ReminderType = "dueSoon24h" | "dueToday" | "overdue";
 
 const deadlineTimeZone = "America/Bogota";
 const hourMs = 60 * 60 * 1000;
+
+/**
+ * Firestore Rules cannot hide individual fields on /tasks.  This projection is
+ * the only task document a worker can read, and contains just the execution
+ * context required by the mobile flow. It is updated by Admin SDK so clients
+ * cannot forge a view for another worker.
+ */
+async function syncWorkerTaskViews(taskId: string, data?: Record<string, unknown>) {
+  const db = getFirestore();
+  const current = await db.collection("worker_task_views").where("taskId", "==", taskId).get();
+  const batch = db.batch();
+  if (!data || typeof data.projectId !== "string" || !Array.isArray(data.assignedUserIds)) {
+    current.docs.forEach((doc) => batch.delete(doc.ref));
+    await batch.commit();
+    return;
+  }
+  const [project, objective, activity] = await Promise.all([
+    db.collection("projects").doc(data.projectId).get(),
+    typeof data.objectiveId === "string"
+      ? db.collection("project_objectives").doc(data.objectiveId).get() : Promise.resolve(null),
+    typeof data.activityId === "string"
+      ? db.collection("project_activities").doc(data.activityId).get() : Promise.resolve(null),
+  ]);
+  const workers = [...new Set(data.assignedUserIds.filter((id): id is string => typeof id === "string" && id.length > 0))];
+  const desired = new Set(workers.map((workerId) => `${workerId}_${taskId}`));
+  current.docs.filter((doc) => !desired.has(doc.id)).forEach((doc) => batch.delete(doc.ref));
+  for (const workerId of workers) {
+    batch.set(db.collection("worker_task_views").doc(`${workerId}_${taskId}`), {
+      workerId, taskId, projectId: data.projectId,
+      projectName: typeof project.data()?.name === "string" ? project.data()!.name : "Obra asignada",
+      projectNumber: typeof project.data()?.projectNumber === "string" ? project.data()!.projectNumber : "",
+      objectiveTitle: typeof objective?.data()?.title === "string" ? objective.data()!.title : null,
+      activityTitle: typeof activity?.data()?.title === "string" ? activity.data()!.title : null,
+      title: typeof data.title === "string" ? data.title : "Tarea asignada",
+      description: typeof data.description === "string" ? data.description : "",
+      assignedUserIds: [workerId], priority: data.priority ?? "medium", status: data.status ?? "pending",
+      dueDate: data.dueDate ?? null, scheduledStart: data.scheduledStart ?? null,
+      scheduledEnd: data.scheduledEnd ?? null, objectiveId: data.objectiveId ?? null,
+      activityId: data.activityId ?? null, createdBy: "", updatedAt: FieldValue.serverTimestamp(),
+    });
+  }
+  await batch.commit();
+}
+
+export const syncWorkerTaskViewsOnWrite = onDocumentWritten(
+  {document: "tasks/{taskId}", region},
+  async (event) => syncWorkerTaskViews(event.params.taskId, event.data?.after.exists
+    ? event.data.after.data() : undefined),
+);
+
+/**
+ * One-page repair for tasks created before worker_task_views existed.  It is
+ * intentionally callable only by an active admin: clients cannot create or
+ * alter projections, and deployment does not silently expand Firestore reads.
+ * Invoke it repeatedly with the returned cursor until `nextTaskId` is null.
+ */
+export const backfillWorkerTaskViews = onCall({region}, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Sign in first.");
+  await activeAdmin(request.auth.uid);
+  const input = request.data as Record<string, unknown> | undefined;
+  const requestedLimit = input?.limit;
+  const limit = typeof requestedLimit === "number" && Number.isInteger(requestedLimit)
+    ? Math.min(Math.max(requestedLimit, 1), 100) : 50;
+  const cursor = typeof input?.startAfterTaskId === "string" && input.startAfterTaskId.length > 0
+    ? input.startAfterTaskId : null;
+  let query = getFirestore().collection("tasks")
+    .orderBy(FieldPath.documentId()).limit(limit);
+  if (cursor) query = query.startAfter(cursor);
+  const tasks = await query.get();
+  for (const task of tasks.docs) {
+    await syncWorkerTaskViews(task.id, task.data());
+  }
+  return {
+    processed: tasks.size,
+    nextTaskId: tasks.size === limit ? tasks.docs.at(-1)?.id ?? null : null,
+  };
+});
+
+// Scoped directory used by manager/supervisor assignment screens. It contains
+// no email, activation controls or global role-management data.
+export const syncProjectAssignableUserOnWrite = onDocumentWritten(
+  {document: "project_members/{membershipId}", region},
+  async (event) => {
+    const after = event.data?.after;
+    const db = getFirestore();
+    if (!after?.exists) {
+      await db.collection("project_assignable_users").doc(event.params.membershipId).delete();
+      return;
+    }
+    const membership = after.data();
+    if (!membership) return;
+    const projectId = membership.projectId;
+    const userId = membership.userId;
+    if (typeof projectId !== "string" || typeof userId !== "string") return;
+    const user = await db.collection("users").doc(userId).get();
+    if (!user.exists) return;
+    const profile = user.data()!;
+    await db.collection("project_assignable_users").doc(event.params.membershipId).set({
+      projectId, userId, projectRole: membership.projectRole ?? null,
+      isActive: membership.isActive === true,
+      displayName: typeof profile.fullName === "string" ? profile.fullName : "Usuario",
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  },
+);
 
 function timestampDate(value: unknown): Date | null {
   return typeof value === "object" && value !== null &&
@@ -297,6 +403,219 @@ function optionalText(value: unknown, field: string, maxLength: number): string 
   }
   return value.trim() || null;
 }
+
+const managedRoles = new Set(["admin", "manager", "supervisor", "worker", "client"]);
+
+function managedRole(value: unknown): string {
+  const role = requiredString(value, "role", 32);
+  if (!managedRoles.has(role)) throw new HttpsError("invalid-argument", "Invalid role.");
+  return role;
+}
+
+function managedEmail(value: unknown): string {
+  const email = requiredString(value, "email", 320).toLowerCase();
+  // Firebase Authentication will perform its own definitive validation. This
+  // inexpensive guard makes malformed callable payloads fail consistently.
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new HttpsError("invalid-argument", "Invalid email.");
+  }
+  return email;
+}
+
+async function activeAdmin(uid: string) {
+  const profile = await getFirestore().collection("users").doc(uid).get();
+  if (!profile.exists || profile.data()?.isActive !== true || profile.data()?.role !== "admin") {
+    throw new HttpsError("permission-denied", "Only an active administrator can manage users.");
+  }
+  return profile;
+}
+
+async function activeMemberships(uid: string) {
+  return getFirestore().collection("project_members")
+    .where("userId", "==", uid).where("isActive", "==", true).get();
+}
+
+async function assertNotLastActiveAdmin(uid: string, current: Record<string, unknown>) {
+  if (current.role !== "admin" || current.isActive !== true) return;
+  const admins = await getFirestore().collection("users")
+    .where("role", "==", "admin").where("isActive", "==", true).limit(2).get();
+  if (admins.docs.length <= 1 && admins.docs[0]?.id === uid) {
+    throw new HttpsError("failed-precondition", "The last active administrator cannot be changed.");
+  }
+}
+
+async function auditAdminOperation(
+  actorId: string, targetUserId: string, operation: string, metadata: Record<string, unknown> = {},
+) {
+  await getFirestore().collection("admin_audit_events").add({
+    actorId, targetUserId, operation, metadata,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+}
+
+/**
+ * Administrative account creation deliberately never signs a new user into
+ * the administrator's device. There is no transactional-email provider in
+ * this project: a password-reset link is generated but never returned or
+ * persisted, and the audit explicitly records that external delivery is
+ * pending. Configure an email provider before presenting this as an invite.
+ */
+export const createManagedUser = onCall({region}, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Sign in first.");
+  await activeAdmin(request.auth.uid);
+  const data = request.data as Record<string, unknown>;
+  const requestId = requiredString(data.requestId, "requestId", 180);
+  const fullName = requiredString(data.fullName, "fullName", 160);
+  const email = managedEmail(data.email);
+  const role = managedRole(data.role);
+  const phoneNumber = optionalText(data.phoneNumber, "phoneNumber", 40);
+  const db = getFirestore();
+  const receipt = db.collection("admin_user_operations").doc(requestId);
+  const prior = await receipt.get();
+  if (prior.exists) {
+    const previous = prior.data();
+    if (previous?.actorId !== request.auth.uid || previous?.email !== email) {
+      throw new HttpsError("permission-denied", "Invalid idempotency request.");
+    }
+    if (typeof previous?.targetUserId === "string") return {uid: previous.targetUserId, repeated: true};
+    throw new HttpsError("aborted", "The previous request is still being processed.");
+  }
+  await receipt.create({actorId: request.auth.uid, email, operation: "createUser", status: "processing", createdAt: FieldValue.serverTimestamp()});
+  let authUserId: string | null = null;
+  let profileCreated = false;
+  try {
+    try {
+      const existing = await getAuth().getUserByEmail(email);
+      throw new HttpsError("already-exists", `An account already exists (${existing.uid}).`);
+    } catch (error) {
+      if (error instanceof HttpsError ||
+          (error as {code?: string}).code !== "auth/user-not-found") throw error;
+    }
+    const authUser = await getAuth().createUser({email, displayName: fullName, disabled: false});
+    authUserId = authUser.uid;
+    await getAuth().setCustomUserClaims(authUser.uid, {role, isActive: true});
+    // Validates that an initial-password link can be generated. It is neither
+    // logged nor returned because this codebase has no mail delivery service.
+    await getAuth().generatePasswordResetLink(email);
+    const now = FieldValue.serverTimestamp();
+    await db.runTransaction(async (transaction) => {
+      const currentReceipt = await transaction.get(receipt);
+      if (!currentReceipt.exists || currentReceipt.data()?.actorId !== request.auth!.uid) {
+        throw new HttpsError("aborted", "The operation receipt is no longer valid.");
+      }
+      transaction.create(db.collection("users").doc(authUser.uid), {
+        uid: authUser.uid, fullName, email, role, isActive: true, phoneNumber,
+        createdAt: now, updatedAt: now, createdBy: request.auth!.uid,
+      });
+      transaction.update(receipt, {targetUserId: authUser.uid, status: "completed", updatedAt: now});
+    });
+    profileCreated = true;
+    try {
+      await auditAdminOperation(request.auth.uid, authUser.uid, "user_created", {role, invitationDelivery: "pending_external_email"});
+    } catch (auditError) {
+      logger.error("Created managed user without audit event", {uid: authUser.uid, auditError});
+    }
+    return {uid: authUser.uid, invitationDelivery: "pending_external_email"};
+  } catch (error) {
+    if (authUserId !== null && !profileCreated) {
+      // Compensate a Firestore failure so a newly created Auth account cannot
+      // remain usable without its authorization profile. If deletion itself
+      // fails, disable the account as the safe fallback.
+      try { await getAuth().deleteUser(authUserId); } catch (_) {
+        await getAuth().updateUser(authUserId, {disabled: true});
+      }
+    }
+    await receipt.set({status: "failed", failedAt: FieldValue.serverTimestamp()}, {merge: true});
+    throw error;
+  }
+});
+
+export const updateManagedUser = onCall({region}, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Sign in first.");
+  await activeAdmin(request.auth.uid);
+  const data = request.data as Record<string, unknown>;
+  const uid = requiredString(data.uid, "uid", 128);
+  const fullName = requiredString(data.fullName, "fullName", 160);
+  const phoneNumber = optionalText(data.phoneNumber, "phoneNumber", 40);
+  const db = getFirestore();
+  const target = await db.collection("users").doc(uid).get();
+  if (!target.exists) throw new HttpsError("not-found", "User not found.");
+  const current = target.data()!;
+  const nextRole = data.role === undefined ? current.role : managedRole(data.role);
+  if (uid === request.auth.uid && nextRole !== current.role) {
+    throw new HttpsError("failed-precondition", "Administrators cannot change their own role.");
+  }
+  if (nextRole !== current.role) {
+    await assertNotLastActiveAdmin(uid, current);
+    const memberships = await activeMemberships(uid);
+    if (memberships.docs.some((member) => member.data().projectRole !== nextRole)) {
+      throw new HttpsError("failed-precondition", "Resolve incompatible project assignments before changing the role.");
+    }
+  }
+  await target.ref.update({fullName, phoneNumber, role: nextRole, updatedAt: FieldValue.serverTimestamp()});
+  if (nextRole !== current.role) {
+    try {
+      await getAuth().setCustomUserClaims(uid, {role: nextRole, isActive: current.isActive === true});
+    } catch (claimError) {
+      // Firestore is the authorization source for this app. Keep the completed
+      // update usable if an optional claim refresh is temporarily unavailable.
+      logger.error("Could not refresh managed-user claims", {uid, claimError});
+    }
+  }
+  await auditAdminOperation(request.auth.uid, uid, nextRole === current.role ? "user_updated" : "role_changed", {role: nextRole});
+  return {uid};
+});
+
+export const setManagedUserActive = onCall({region}, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Sign in first.");
+  await activeAdmin(request.auth.uid);
+  const data = request.data as Record<string, unknown>;
+  const uid = requiredString(data.uid, "uid", 128);
+  if (typeof data.isActive !== "boolean") throw new HttpsError("invalid-argument", "Invalid active state.");
+  const isActive = data.isActive;
+  if (uid === request.auth.uid && !isActive) throw new HttpsError("failed-precondition", "Administrators cannot deactivate themselves.");
+  const db = getFirestore(); const target = await db.collection("users").doc(uid).get();
+  if (!target.exists) throw new HttpsError("not-found", "User not found.");
+  const current = target.data()!;
+  if (!isActive) await assertNotLastActiveAdmin(uid, current);
+  // Disable Auth first: should Firestore fail, authorization is still denied.
+  await getAuth().updateUser(uid, {disabled: !isActive});
+  if (!isActive) await getAuth().revokeRefreshTokens(uid);
+  const batch = db.batch();
+  batch.update(target.ref, {isActive, updatedAt: FieldValue.serverTimestamp()});
+  if (!isActive) {
+    // Preserve membership documents as history, but make them ineffective.
+    // Reactivation intentionally does not restore assignments automatically.
+    const memberships = await activeMemberships(uid);
+    memberships.docs.forEach((membership) => batch.update(membership.ref, {
+      isActive: false, deactivatedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+    }));
+    const devices = await target.ref.collection("devices").where("isActive", "==", true).get();
+    devices.docs.forEach((device) => batch.update(device.ref, {isActive: false, invalidatedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp()}));
+  }
+  await batch.commit();
+  try {
+    await getAuth().setCustomUserClaims(uid, {role: current.role, isActive});
+  } catch (claimError) {
+    logger.error("Could not refresh managed-user active claim", {uid, claimError});
+  }
+  await auditAdminOperation(request.auth.uid, uid, isActive ? "user_reactivated" : "user_deactivated", {
+    assignmentsDeactivated: !isActive,
+  });
+  return {uid, isActive};
+});
+
+export const requestManagedUserPasswordReset = onCall({region}, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Sign in first.");
+  await activeAdmin(request.auth.uid);
+  const uid = requiredString((request.data as Record<string, unknown>).uid, "uid", 128);
+  const target = await getFirestore().collection("users").doc(uid).get();
+  if (!target.exists || target.data()?.isActive !== true) throw new HttpsError("failed-precondition", "The account is not active.");
+  const email = managedEmail(target.data()?.email);
+  await getAuth().generatePasswordResetLink(email);
+  await auditAdminOperation(request.auth.uid, uid, "password_reset_requested", {delivery: "pending_external_email"});
+  return {delivery: "pending_external_email"};
+});
 
 /**
  * Creates a client-safe copy of one approved report photo.  The Flutter app

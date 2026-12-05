@@ -140,25 +140,10 @@ class FirestoreProjectRepository implements ProjectRepository {
           .where('managerId', isEqualTo: user.uid)
           .snapshots()
           .map((s) => s.docs.map(Project.fromFirestore).toList());
-    final memberRole = 'worker';
-    return _members
-        .where('userId', isEqualTo: user.uid)
-        .where('projectRole', isEqualTo: memberRole)
-        .where('isActive', isEqualTo: true)
-        .snapshots()
-        .asyncMap((members) async {
-      final ids = members.docs
-          .map((doc) => doc.data()['projectId'] as String? ?? '')
-          .where((id) => id.isNotEmpty)
-          .toList();
-      if (ids.isEmpty) return <Project>[];
-      final results =
-          await Future.wait(ids.map((id) => _projects.doc(id).get()));
-      return results
-          .where((doc) => doc.exists)
-          .map(Project.fromFirestore)
-          .toList();
-    });
+    // Workers deliberately cannot read /projects because it contains
+    // administrative progress. Their execution screens use worker_task_views
+    // instead, which embed only a safe project label.
+    return Stream.value(const <Project>[]);
   }
 
   @override
@@ -330,9 +315,7 @@ class FirestoreProjectRepository implements ProjectRepository {
   Future<void> updateProject(
       Project project, Map<String, dynamic> changes, UserProfile actor) async {
     final isAdmin = actor.role == UserRole.admin;
-    if (!isAdmin &&
-        !(actor.role == UserRole.supervisor &&
-            project.supervisorId == actor.uid))
+    if (!isAdmin)
       throw StateError('No tienes permiso para editar esta obra.');
     if (!isAdmin && changes.containsKey('supervisorId'))
       throw StateError(
@@ -387,8 +370,6 @@ class FirestoreProjectRepository implements ProjectRepository {
       batch.update(_projects.doc(project.id), changes);
       batch.set(_clientProjects.doc(project.id), _clientProjectData(next), SetOptions(merge: true));
       await batch.commit();
-    } else {
-      await _projects.doc(project.id).update(changes);
     }
     if (changes.keys.any((key) => key != 'updatedAt')) {
       await _timeline.recordEvent(ProjectTimelineEventDraft(
@@ -454,10 +435,16 @@ class FirestoreProjectRepository implements ProjectRepository {
     final batch = _firestore.batch();
     for (final doc in current.docs) {
       final userId = doc.data()['userId'] as String;
-      if (desired[userId] != doc.data()['projectRole'])
+      // A supervisor can only manage worker memberships.  Do not rewrite
+      // manager/client documents while saving the operational team.
+      if (desired[userId] != doc.data()['projectRole'] &&
+          (actor.role == UserRole.admin ||
+              doc.data()['projectRole'] == ProjectMemberRole.worker.value))
         batch.update(doc.reference, {'isActive': false});
     }
     for (final entry in desired.entries) {
+      if (actor.role != UserRole.admin &&
+          entry.value != ProjectMemberRole.worker) continue;
       batch.set(
           _members.doc('${project.id}_${entry.key}'),
           {
@@ -470,12 +457,14 @@ class FirestoreProjectRepository implements ProjectRepository {
           },
           SetOptions(merge: true));
     }
-    batch.update(_projects.doc(project.id), {
-      'supervisorId': supervisorId,
-      'managerId': managerId,
-      'clientIds': clientIds,
-      'updatedAt': FieldValue.serverTimestamp()
-    });
+    if (actor.role == UserRole.admin) {
+      batch.update(_projects.doc(project.id), {
+        'supervisorId': supervisorId,
+        'managerId': managerId,
+        'clientIds': clientIds,
+        'updatedAt': FieldValue.serverTimestamp()
+      });
+    }
     await batch.commit();
     final old = <String>{for (final doc in current.docs) doc.data()['userId'] as String};
     final added = desired.keys.where((id) => !old.contains(id));

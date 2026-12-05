@@ -1,6 +1,6 @@
 import '../../users/domain/user_profile.dart';
 
-enum AccessStatus { loading, signedOut, valid, restricted }
+enum AccessStatus { loading, signedOut, valid, restricted, unavailable }
 
 class AccessState {
   const AccessState._(this.status, {this.user, this.reason});
@@ -10,6 +10,9 @@ class AccessState {
       : this._(AccessStatus.valid, user: user);
   const AccessState.restricted(String reason)
       : this._(AccessStatus.restricted, reason: reason);
+  const AccessState.unavailable([String reason =
+      'No fue posible verificar tu acceso. Revisa tu conexión e inténtalo nuevamente.'])
+      : this._(AccessStatus.unavailable, reason: reason);
 
   final AccessStatus status;
   final UserProfile? user;

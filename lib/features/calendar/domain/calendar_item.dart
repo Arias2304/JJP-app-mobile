@@ -101,12 +101,14 @@ class CalendarFilters {
     if (!statusAllowed) return false;
     return switch (deadline) {
       CalendarDeadlineFilter.all => true,
-      CalendarDeadlineFilter.overdue => item.deadlineStatus == DeadlineStatus.overdue,
-      CalendarDeadlineFilter.dueToday => item.deadlineStatus == DeadlineStatus.dueToday,
+      CalendarDeadlineFilter.overdue =>
+        item.deadlineStatus == DeadlineStatus.overdue,
+      CalendarDeadlineFilter.dueToday =>
+        item.deadlineStatus == DeadlineStatus.dueToday,
       CalendarDeadlineFilter.upcoming =>
         item.deadlineStatus == DeadlineStatus.dueSoon ||
-        item.deadlineStatus == DeadlineStatus.dueTomorrow ||
-        item.deadlineStatus == DeadlineStatus.upcoming,
+            item.deadlineStatus == DeadlineStatus.dueTomorrow ||
+            item.deadlineStatus == DeadlineStatus.upcoming,
     };
   }
 }
@@ -122,6 +124,7 @@ class CalendarItem {
     required this.priority,
     required this.status,
     this.projectId,
+    this.projectName,
     this.activityId,
     this.scheduledStart,
     this.scheduledEnd,
@@ -132,7 +135,7 @@ class CalendarItem {
   /// collide while merging streams.
   final String id, sourceId, title, description, priority, status;
   final CalendarSourceType sourceType;
-  final String? projectId, activityId;
+  final String? projectId, projectName, activityId;
   final List<String> assignedUserIds;
   final DateTime? scheduledStart, scheduledEnd, dueDate;
 
@@ -155,6 +158,7 @@ class CalendarItem {
         title: task.title,
         description: task.description,
         projectId: task.projectId,
+        projectName: task.projectName,
         activityId: task.activityId,
         assignedUserIds: task.assignedUserIds,
         priority: task.priority.label,

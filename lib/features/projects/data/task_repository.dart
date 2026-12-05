@@ -20,6 +20,7 @@ abstract interface class TaskRepository {
   Stream<List<ProjectTask>> watchAssignedToActivity(
       String uid, String activityId, String projectId);
   Stream<ProjectTask?> watchById(String id);
+  Stream<ProjectTask?> watchWorkerTask(String uid, String taskId);
   Stream<List<ProjectTask>> watchAssignedTo(String uid);
   Stream<List<ProjectTask>> watchAssignedToProject(
       String uid, String projectId);
@@ -54,6 +55,8 @@ class FirestoreTaskRepository implements TaskRepository {
       NotificationService(FirestoreNotificationRepository(_firestore));
   CollectionReference<Map<String, dynamic>> get _tasks =>
       _firestore.collection('tasks');
+  CollectionReference<Map<String, dynamic>> get _workerTaskViews =>
+      _firestore.collection('worker_task_views');
   CollectionReference<Map<String, dynamic>> get _projects =>
       _firestore.collection('projects');
   CollectionReference<Map<String, dynamic>> get _activities =>
@@ -149,8 +152,12 @@ class FirestoreTaskRepository implements TaskRepository {
       .snapshots()
       .map((d) => d.exists ? ProjectTask.fromFirestore(d) : null);
   @override
-  Stream<List<ProjectTask>> watchAssignedTo(String uid) => _tasks
-      .where('assignedUserIds', arrayContains: uid)
+  Stream<ProjectTask?> watchWorkerTask(String uid, String taskId) =>
+      _workerTaskViews.doc('${uid}_$taskId').snapshots().map(
+          (d) => d.exists ? ProjectTask.fromFirestore(d) : null);
+  @override
+  Stream<List<ProjectTask>> watchAssignedTo(String uid) => _workerTaskViews
+      .where('workerId', isEqualTo: uid)
       .orderBy('dueDate')
       .snapshots()
       .map((s) => s.docs.map(ProjectTask.fromFirestore).toList());
@@ -158,9 +165,9 @@ class FirestoreTaskRepository implements TaskRepository {
   @override
   Stream<List<ProjectTask>> watchAssignedToProject(
           String uid, String projectId) =>
-      _tasks
+      _workerTaskViews
           .where('projectId', isEqualTo: projectId)
-          .where('assignedUserIds', arrayContains: uid)
+          .where('workerId', isEqualTo: uid)
           .orderBy('dueDate')
           .snapshots()
           .map((s) => s.docs.map(ProjectTask.fromFirestore).toList());

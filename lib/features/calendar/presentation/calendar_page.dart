@@ -6,10 +6,11 @@ import '../../../core/constants/app_colors.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_error_state.dart';
 import '../../../shared/widgets/app_loader.dart';
-import '../../../shared/widgets/bottom_navigation.dart';
+import '../../../shared/widgets/app_navigation_drawer.dart';
 import '../../deadlines/domain/deadline_service.dart';
 import '../../projects/domain/project.dart';
 import '../../projects/presentation/project_providers.dart';
+import '../../users/domain/user_profile.dart';
 import '../domain/calendar_item.dart';
 import 'calendar_providers.dart';
 
@@ -21,11 +22,12 @@ class CalendarPage extends ConsumerWidget {
     final mode = ref.watch(calendarViewModeProvider);
     final items = ref.watch(calendarItemsProvider);
     final filters = ref.watch(calendarFiltersProvider);
-    final projects =
-        ref.watch(projectsProvider).valueOrNull ?? const <Project>[];
-    return Scaffold(
-      bottomNavigationBar: const JjpBottomNavigation(),
-      appBar: AppBar(title: const Text('Mi calendario')),
+    final user = ref.watch(currentUserProvider);
+    final projects = user?.role == UserRole.worker
+        ? const <Project>[]
+        : ref.watch(projectsProvider).valueOrNull ?? const <Project>[];
+    return AppNavigationScaffold(
+      title: 'Mi calendario',
       body: Column(children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(18, 12, 18, 6),
@@ -110,8 +112,9 @@ class _FilterBar extends ConsumerWidget {
           value: filters.deadline,
           items: CalendarDeadlineFilter.values,
           label: (value) => value.label,
-          onChanged: (value) => ref.read(calendarFiltersProvider.notifier).state =
-              filters.copyWith(deadline: value),
+          onChanged: (value) => ref
+              .read(calendarFiltersProvider.notifier)
+              .state = filters.copyWith(deadline: value),
         ),
         const SizedBox(height: 8),
         Row(children: [
@@ -359,21 +362,34 @@ class _DeadlineListBody extends StatelessWidget {
         item.deadlineStatus != DeadlineStatus.completed &&
         item.deadlineStatus != DeadlineStatus.noDueDate);
     final groups = <(String, List<CalendarItem>)>[
-      ('VENCIDAS', active
-          .where((item) => item.deadlineStatus == DeadlineStatus.overdue)
-          .toList()),
-      ('VENCEN HOY', active
-          .where((item) => item.deadlineStatus == DeadlineStatus.dueToday)
-          .toList()),
-      ('PRÓXIMAS', active
-          .where((item) =>
-              item.deadlineStatus == DeadlineStatus.dueSoon ||
-              item.deadlineStatus == DeadlineStatus.dueTomorrow ||
-              item.deadlineStatus == DeadlineStatus.upcoming)
-          .toList()),
-      ('PENDIENTES DE REVISIÓN', active
-          .where((item) => item.deadlineStatus == DeadlineStatus.pendingReview)
-          .toList()),
+      (
+        'VENCIDAS',
+        active
+            .where((item) => item.deadlineStatus == DeadlineStatus.overdue)
+            .toList()
+      ),
+      (
+        'VENCEN HOY',
+        active
+            .where((item) => item.deadlineStatus == DeadlineStatus.dueToday)
+            .toList()
+      ),
+      (
+        'PRÓXIMAS',
+        active
+            .where((item) =>
+                item.deadlineStatus == DeadlineStatus.dueSoon ||
+                item.deadlineStatus == DeadlineStatus.dueTomorrow ||
+                item.deadlineStatus == DeadlineStatus.upcoming)
+            .toList()
+      ),
+      (
+        'PENDIENTES DE REVISIÓN',
+        active
+            .where(
+                (item) => item.deadlineStatus == DeadlineStatus.pendingReview)
+            .toList()
+      ),
     ];
     return ListView(
       padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
@@ -383,8 +399,8 @@ class _DeadlineListBody extends StatelessWidget {
         for (final group in groups.where((group) => group.$2.isNotEmpty)) ...[
           Padding(
             padding: const EdgeInsets.only(top: 10, bottom: 8),
-            child: Text(group.$1,
-                style: Theme.of(context).textTheme.titleMedium),
+            child:
+                Text(group.$1, style: Theme.of(context).textTheme.titleMedium),
           ),
           _Agenda(items: group.$2, projects: projects, empty: ''),
         ],
@@ -418,7 +434,7 @@ class _Agenda extends StatelessWidget {
                       item: item,
                       projectName: item.projectId == null
                           ? null
-                          : projectNames[item.projectId]),
+                          : projectNames[item.projectId] ?? item.projectName),
                 ))
             .toList());
   }

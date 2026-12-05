@@ -11,7 +11,6 @@ import '../../features/auth/presentation/restricted_page.dart';
 import '../../features/calendar/presentation/calendar_page.dart';
 import '../../features/client/presentation/client_project_pages.dart';
 import '../../features/dashboard/presentation/dashboard_page.dart';
-import '../../features/messages/presentation/messages_page.dart';
 import '../../features/notifications/presentation/notifications_page.dart';
 import '../../features/operational_tasks/presentation/operational_task_pages.dart';
 import '../../features/profile/presentation/profile_page.dart';
@@ -23,6 +22,7 @@ import '../../features/projects/presentation/activity_templates_page.dart';
 import '../../features/projects/presentation/project_team_page.dart';
 import '../../features/projects/presentation/task_edit_page.dart';
 import '../../features/users/domain/user_profile.dart';
+import '../../features/users/presentation/user_management_pages.dart';
 import '../../shared/widgets/access_guard.dart';
 
 final appRouterProvider = Provider<GoRouter>((ref) {
@@ -58,18 +58,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           path: '/notifications',
           builder: (_, __) => const AccessGuard(child: NotificationsPage())),
       GoRoute(
-        path: '/messages',
-        builder: (_, __) => const AccessGuard(
-          allowedRoles: [
-            UserRole.admin,
-            UserRole.manager,
-            UserRole.supervisor,
-            UserRole.worker,
-          ],
-          child: MessagesPage(),
-        ),
-      ),
-      GoRoute(
         path: '/projects',
         builder: (_, __) => const AccessGuard(child: ProjectsPage()),
       ),
@@ -101,6 +89,28 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             requiredRole: UserRole.admin, child: ActivityTemplatesPage()),
       ),
       GoRoute(
+        path: '/admin/users',
+        builder: (_, __) => const AccessGuard(
+            requiredRole: UserRole.admin, child: UsersPage()),
+      ),
+      GoRoute(
+        path: '/admin/users/new',
+        builder: (_, __) => const AccessGuard(
+            requiredRole: UserRole.admin, child: UserFormPage()),
+      ),
+      GoRoute(
+        path: '/admin/users/:uid',
+        builder: (_, state) => AccessGuard(
+            requiredRole: UserRole.admin,
+            child: UserDetailPage(uid: state.pathParameters['uid']!)),
+      ),
+      GoRoute(
+        path: '/admin/users/:uid/edit',
+        builder: (_, state) => AccessGuard(
+            requiredRole: UserRole.admin,
+            child: UserFormPage(uid: state.pathParameters['uid']!)),
+      ),
+      GoRoute(
         path: '/projects/new',
         builder: (_, __) => const AccessGuard(
             requiredRole: UserRole.admin, child: ProjectFormPage()),
@@ -114,7 +124,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/projects/:projectId/edit',
         builder: (_, state) => AccessGuard(
-            allowedRoles: const [UserRole.admin, UserRole.supervisor],
+            requiredRole: UserRole.admin,
             child:
                 ProjectEditPage(projectId: state.pathParameters['projectId']!)),
       ),
@@ -289,7 +299,10 @@ String? _redirectForAccess(Ref ref, GoRouterState state) {
 
   return access.when(
     loading: () => null,
-    error: (_, __) => location == '/restricted' ? null : '/restricted',
+    // A listener/network failure is not proof that the account is forbidden.
+    // Preserve the current location while the listener reconnects instead of
+    // sending a valid session to the lock screen.
+    error: (_, __) => null,
     data: (value) {
       switch (value.status) {
         case AccessStatus.loading:
@@ -298,6 +311,8 @@ String? _redirectForAccess(Ref ref, GoRouterState state) {
           return _isPublicLocation(location) ? null : '/login';
         case AccessStatus.restricted:
           return location == '/restricted' ? null : '/restricted';
+        case AccessStatus.unavailable:
+          return null;
         case AccessStatus.valid:
           final role = value.user!.role!;
           final dashboard = dashboardPathFor(role);
@@ -309,6 +324,16 @@ String? _redirectForAccess(Ref ref, GoRouterState state) {
           }
           if (role != UserRole.admin && location.startsWith('/admin')) {
             return dashboard;
+          }
+          if (role == UserRole.worker && location.startsWith('/projects/')) {
+            // Workers may only reach a task detail/progress flow, which reads
+            // their own worker_task_view.  Project, objective and activity
+            // screens read administrative documents and are never valid
+            // Worker destinations.
+            final workerTaskRoute = RegExp(
+                    r'^/projects/[^/]+/tasks/[^/]+(?:/progress-reports(?:/[^/]+)?)?$')
+                .hasMatch(location);
+            if (!workerTaskRoute) return '/tasks';
           }
           if (role == UserRole.worker && location == '/projects') {
             return '/tasks';

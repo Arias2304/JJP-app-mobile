@@ -58,7 +58,11 @@ class ProjectTask {
       this.completedAt,
       this.completedBy,
       this.createdAt,
-      this.updatedAt});
+      this.updatedAt,
+      this.projectName,
+      this.projectNumber,
+      this.objectiveTitle,
+      this.activityTitle});
   final String id, projectId, title, description, createdBy;
 
   /// Null only for tasks created before HU 3.6.1.
@@ -75,13 +79,19 @@ class ProjectTask {
   final Timestamp? scheduledStart, scheduledEnd;
   final Timestamp? completedAt, createdAt, updatedAt;
   final String? completedBy;
+  /// Present only in the worker-safe task projection.
+  final String? projectName, projectNumber, objectiveTitle, activityTitle;
   bool get isActive => status != TaskStatus.cancelled;
 
   factory ProjectTask.fromFirestore(
       DocumentSnapshot<Map<String, dynamic>> doc) {
     final data = doc.data()!;
     return ProjectTask(
-        id: doc.id,
+        // worker_task_views use `{workerId}_{taskId}` as their document ID so
+        // that every worker receives an isolated projection.  Navigation must
+        // still use the original task ID; otherwise a second read would look
+        // for `{workerId}_{workerId}_{taskId}` and fail.
+        id: data['taskId'] as String? ?? doc.id,
         projectId: data['projectId'] as String? ?? '',
         objectiveId: data['objectiveId'] as String?,
         activityId: data['activityId'] as String?,
@@ -100,6 +110,10 @@ class ProjectTask {
         weight: (data['weight'] as num?)?.clamp(0, 100),
         objectivesCount: data['objectivesCount'] as int? ?? 0,
         createdBy: data['createdBy'] as String? ?? '',
+        projectName: data['projectName'] as String?,
+        projectNumber: data['projectNumber'] as String?,
+        objectiveTitle: data['objectiveTitle'] as String?,
+        activityTitle: data['activityTitle'] as String?,
         createdAt: data['createdAt'] as Timestamp?,
         updatedAt: data['updatedAt'] as Timestamp?);
   }

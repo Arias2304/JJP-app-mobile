@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/errors/firebase_error_mapper.dart';
@@ -18,7 +20,14 @@ final accessStateProvider = StreamProvider<AccessState>((ref) {
     return ref
         .watch(userRepositoryProvider)
         .watchByUid(authUser.uid)
-        .map(accessForProfile);
+        .map(accessForProfile)
+        // A transient Firestore error (most commonly the listener changing
+        // during sign-out or a network interruption) is not an authorization
+        // decision.  Keep it distinct from an inactive/missing profile.
+        .transform(StreamTransformer.fromHandlers(
+          handleError: (error, stackTrace, sink) =>
+              sink.add(const AccessState.unavailable()),
+        ));
   });
 });
 
@@ -70,9 +79,16 @@ class AuthController extends StateNotifier<AuthActionState> {
   }
 
   Future<void> signOut() async {
-    // This write must happen while the current user is still authenticated.
-    await _beforeSignOut?.call();
-    await _repository.signOut();
+    // Device deactivation is best-effort.  It must run while authenticated,
+    // but a connectivity/rules error in that auxiliary write must never leave
+    // an authenticated user trapped in the application.
+    try {
+      await _beforeSignOut?.call();
+    } catch (_) {
+      // Firebase Auth sign-out below remains the authoritative operation.
+    } finally {
+      await _repository.signOut();
+    }
   }
 }
 

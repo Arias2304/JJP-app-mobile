@@ -6,6 +6,13 @@ import '../domain/user_profile.dart';
 abstract interface class UserRepository {
   Stream<UserProfile?> watchByUid(String uid);
   Stream<List<UserProfile>> watchActiveByRole(UserRole role);
+  Stream<List<UserProfile>> watchAssignableForProject(
+      String projectId, UserRole role);
+  Stream<List<UserProfile>> watchManagedUsers({
+    UserRole? role,
+    bool? isActive,
+    int limit = 50,
+  });
 }
 
 class FirestoreUserRepository implements UserRepository {
@@ -26,6 +33,44 @@ class FirestoreUserRepository implements UserRepository {
       .where('isActive', isEqualTo: true)
       .snapshots()
       .map((snapshot) => snapshot.docs.map(UserProfile.fromFirestore).toList());
+
+  @override
+  Stream<List<UserProfile>> watchAssignableForProject(
+          String projectId, UserRole role) =>
+      _firestore
+          .collection('project_assignable_users')
+          .where('projectId', isEqualTo: projectId)
+          .where('projectRole', isEqualTo: role.value)
+          .where('isActive', isEqualTo: true)
+          .snapshots()
+          .map((snapshot) => snapshot.docs
+              .map((document) {
+                final data = document.data();
+                return UserProfile(
+                  uid: data['userId'] as String? ?? '',
+                  fullName: data['displayName'] as String? ?? 'Usuario',
+                  email: '',
+                  role: role,
+                  isActive: data['isActive'] == true,
+                );
+              })
+              .where((profile) => profile.uid.isNotEmpty)
+              .toList());
+
+  @override
+  Stream<List<UserProfile>> watchManagedUsers({
+    UserRole? role,
+    bool? isActive,
+    int limit = 50,
+  }) {
+    Query<Map<String, dynamic>> query = _firestore.collection('users');
+    if (role != null) query = query.where('role', isEqualTo: role.value);
+    if (isActive != null) query = query.where('isActive', isEqualTo: isActive);
+    // The bounded page keeps the administration view from downloading every
+    // profile. Text filtering is deliberately local to these loaded results.
+    return query.orderBy('fullName').limit(limit).snapshots().map(
+        (snapshot) => snapshot.docs.map(UserProfile.fromFirestore).toList());
+  }
 }
 
 final userRepositoryProvider = Provider<UserRepository>(
