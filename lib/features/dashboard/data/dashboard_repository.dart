@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/utils/stream_utils.dart';
 import '../../progress_reports/domain/task_progress_report.dart';
 import '../../projects/domain/project_task.dart';
 import '../../project_timeline/domain/project_timeline_event.dart';
@@ -39,10 +40,17 @@ class FirestoreDashboardRepository implements DashboardRepository {
   @override
   Stream<List<ProjectTask>> watchTasks(
       UserProfile actor, List<String> projectIds) {
+    // The dashboard only reports open work (overdue / due today / open
+    // counts). Filtering by status keeps completed history from filling the
+    // page and hiding current deadlines as the project ages.
+    const openStatuses = ['pending', 'in_progress'];
     Query<Map<String, dynamic>> query;
     switch (actor.role) {
       case UserRole.admin:
-        query = _tasks.orderBy('dueDate').limit(100);
+        query = _tasks
+            .where('status', whereIn: openStatuses)
+            .orderBy('dueDate')
+            .limit(500);
       case UserRole.worker:
         // The internal task document contains financial/aggregate fields.
         // Workers only receive the server-maintained execution projection.
@@ -53,10 +61,19 @@ class FirestoreDashboardRepository implements DashboardRepository {
       case UserRole.supervisor:
       case UserRole.manager:
         if (projectIds.isEmpty || !_hasProjects) return Stream.value(const []);
-        query = _tasks
-            .where('projectId', whereIn: projectIds.take(30).toList())
-            .orderBy('dueDate')
-            .limit(100);
+        // One equality query per project: no 30-project cap, and each query
+        // is directly provable by the isManager/isSupervisor read rule.
+        return combineLatestLists([
+          for (final projectId in projectIds.toSet())
+            _tasks
+                .where('projectId', isEqualTo: projectId)
+                .where('status', whereIn: openStatuses)
+                .orderBy('dueDate')
+                .limit(200)
+                .snapshots()
+                .map((snapshot) =>
+                    snapshot.docs.map(ProjectTask.fromFirestore).toList()),
+        ]);
       case UserRole.client:
       case null:
         return Stream.value(const []);

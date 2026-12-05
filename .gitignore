@@ -14,3 +14,5 @@ android/app/qa-release.keystore
 # Local logs and analyzer output
 *.log
 analysis-out.txt
+rules-tests/node_modules/
+*-debug.log

@@ -145,11 +145,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/projects/:projectId/objectives/new',
         builder: (_, state) => AccessGuard(
-            allowedRoles: const [
-              UserRole.admin,
-              UserRole.manager,
-              UserRole.supervisor,
-            ],
+            requiredRole: UserRole.admin,
             child: ObjectiveFormPage(
                 projectId: state.pathParameters['projectId']!)),
       ),

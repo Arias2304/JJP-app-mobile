@@ -132,9 +132,21 @@ final taskObjectivesProvider = StreamProvider.autoDispose
       .watch(taskObjectiveRepositoryProvider)
       .watchByTask(taskId, task.projectId);
 });
+/// Active users of [role] visible to the current actor. Admin reads full
+/// profiles; Gestor/Supervisor read the minimal `user_directory` projection
+/// (Firestore Rules deny them `users`). Other roles get an empty list.
 final activeUsersProvider = StreamProvider.autoDispose
-    .family<List<UserProfile>, UserRole>((ref, role) =>
-        ref.watch(userRepositoryProvider).watchActiveByRole(role));
+    .family<List<UserProfile>, UserRole>((ref, role) {
+  final actorRole = ref.watch(currentUserProvider.select((user) => user?.role));
+  final repository = ref.watch(userRepositoryProvider);
+  return switch (actorRole) {
+    UserRole.admin => repository.watchActiveByRole(role),
+    UserRole.manager ||
+    UserRole.supervisor =>
+      repository.watchDirectoryActiveByRole(role),
+    _ => Stream.value(const <UserProfile>[]),
+  };
+});
 final projectAssignableUsersProvider = StreamProvider.autoDispose.family<
     List<UserProfile>, ({String projectId, UserRole role})>((ref, value) => ref
         .watch(userRepositoryProvider)

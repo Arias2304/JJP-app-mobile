@@ -405,7 +405,8 @@ class FirestoreProjectRepository implements ProjectRepository {
       throw ArgumentError(
           'La obra debe conservar gestor, supervisor, clientes y trabajadores.');
     // Validate people independently; task validation is intentionally not used here.
-    await _validateMembershipPeople(managerId, supervisorId, clientIds, workerIds);
+    await _validateMembershipPeople(
+        managerId, supervisorId, clientIds, workerIds, actor);
     final current = await _members
         .where('projectId', isEqualTo: project.id)
         .where('isActive', isEqualTo: true)
@@ -440,7 +441,13 @@ class FirestoreProjectRepository implements ProjectRepository {
       if (desired[userId] != doc.data()['projectRole'] &&
           (actor.role == UserRole.admin ||
               doc.data()['projectRole'] == ProjectMemberRole.worker.value))
-        batch.update(doc.reference, {'isActive': false});
+        // Rules require a Supervisor to stamp assignedBy/assignedAt on any
+        // worker membership change, including a removal.
+        batch.update(doc.reference, {
+          'isActive': false,
+          'assignedAt': FieldValue.serverTimestamp(),
+          'assignedBy': actor.uid,
+        });
     }
     for (final entry in desired.entries) {
       if (actor.role != UserRole.admin &&
@@ -474,21 +481,26 @@ class FirestoreProjectRepository implements ProjectRepository {
         title: 'Miembro asignado', description: '${actor.fullName} asignó un ${desired[id]!.value} a la obra.',
         entityType: TimelineEntityType.member, entityId: id,
         metadata: {'memberRole': desired[id]!.value},
-        idempotencyKey: 'member_assigned_${project.id}_${id}_${desired[id]!.value}',
+        // No deterministic key: a worker removed and re-added later is a new
+        // assignment, and the audit trail is create-only.
       ), actor);
     }
   }
 
   Future<void> _validateMembershipPeople(String managerId, String supervisorId,
-      List<String> clientIds, List<String> workerIds) async {
+      List<String> clientIds, List<String> workerIds, UserProfile actor) async {
     final people = <String, UserRole>{
       managerId: UserRole.manager,
       supervisorId: UserRole.supervisor,
       for (final id in clientIds) id: UserRole.client,
       for (final id in workerIds) id: UserRole.worker
     };
-    final docs = await Future.wait(
-        people.keys.map((id) => _firestore.collection('users').doc(id).get()));
+    // A Supervisor cannot read full `users` profiles; `user_directory` keeps
+    // the same role/isActive fields.
+    final profiles = _firestore.collection(
+        actor.role == UserRole.admin ? 'users' : 'user_directory');
+    final docs =
+        await Future.wait(people.keys.map((id) => profiles.doc(id).get()));
     for (final doc in docs) {
       if (!doc.exists ||
           doc.data()?['isActive'] != true ||

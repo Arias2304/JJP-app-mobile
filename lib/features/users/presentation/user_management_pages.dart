@@ -27,11 +27,33 @@ class _UsersPageState extends ConsumerState<UsersPage> {
   bool? _active;
   String _search = '';
 
+  /// Deployment maintenance: rebuilds the directory Gestor/Supervisor use to
+  /// assign people and the Trabajador task views for pre-existing data.
+  Future<void> _syncProjections() async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(const SnackBar(content: Text('Sincronizando datos de asignación...')));
+    final result = await ref.read(userManagementControllerProvider.notifier).syncProjections();
+    if (!mounted) return;
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(content: Text(result == null
+        ? 'No fue posible sincronizar. Intenta nuevamente.'
+        : 'Sincronización completa: ${result.users} usuarios y ${result.tasks} tareas.')));
+  }
+
   @override
   Widget build(BuildContext context) {
     final users = ref.watch(managedUsersProvider((role: _role, active: _active)));
     return AppNavigationScaffold(
       title: 'Usuarios',
+      actions: [
+        PopupMenuButton<String>(
+          tooltip: 'Mantenimiento',
+          onSelected: (_) => _syncProjections(),
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'sync', child: Text('Sincronizar datos de asignación')),
+          ],
+        ),
+      ],
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => context.push('/admin/users/new'),
         icon: const Icon(Icons.person_add_alt_1_outlined), label: const Text('Agregar usuario'),
@@ -170,10 +192,10 @@ class _UserDetailContent extends ConsumerWidget {
     );
   }
   Future<void> _reset(BuildContext context, WidgetRef ref) async {
-    final accepted = await _confirm(context, '¿Restablecer acceso?', 'Se iniciará el proceso seguro de recuperación.');
+    final accepted = await _confirm(context, '¿Restablecer acceso?', 'Se enviará un correo a ${user.email} para que defina una nueva contraseña.');
     if (accepted != true) return;
     final ok = await ref.read(userManagementControllerProvider.notifier).resetAccess(user);
-    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ok ? 'Solicitud de restablecimiento registrada.' : 'No fue posible restablecer el acceso.')));
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ok ? 'Correo de restablecimiento enviado.' : 'No fue posible restablecer el acceso.')));
   }
   Future<void> _changeState(BuildContext context, WidgetRef ref) async {
     final verb = user.isActive ? 'desactivar' : 'activar';
@@ -225,11 +247,19 @@ class _UserFormPageState extends ConsumerState<UserFormPage> {
       final accepted = await _confirm(context, '¿Cambiar el rol de este usuario?', 'Este cambio modificará sus permisos dentro de la aplicación.'); if (accepted != true) return;
     }
     final controller = ref.read(userManagementControllerProvider.notifier);
-    final ok = existing == null
-      ? await controller.create(ManagedUserDraft(fullName: _name.text, email: _email.text, role: _role!, phoneNumber: _phone.text.isEmpty ? null : _phone.text)) != null
-      : await controller.update(existing, fullName: _name.text, phoneNumber: _phone.text.isEmpty ? null : _phone.text, role: _role);
+    String successMessage = 'Usuario actualizado.';
+    final bool ok;
+    if (existing == null) {
+      final created = await controller.create(ManagedUserDraft(fullName: _name.text, email: _email.text, role: _role!, phoneNumber: _phone.text.isEmpty ? null : _phone.text));
+      ok = created != null;
+      successMessage = created?.invitationSent == true
+          ? 'Usuario creado. Enviamos un correo para que defina su contraseña.'
+          : 'Usuario creado, pero no se pudo enviar el correo. Usa "Restablecer acceso" para reenviarlo.';
+    } else {
+      ok = await controller.update(existing, fullName: _name.text, phoneNumber: _phone.text.isEmpty ? null : _phone.text, role: _role);
+    }
     if (!mounted) return;
-    if (ok) { ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(existing == null ? 'Usuario creado. La entrega de la invitación queda pendiente de correo transaccional.' : 'Usuario actualizado.'))); context.pop(); }
+    if (ok) { ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(successMessage))); context.pop(); }
     else { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No fue posible guardar. Verifica los datos e intenta nuevamente.'))); }
   }
 }

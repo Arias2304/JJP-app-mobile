@@ -36,6 +36,28 @@ UserProfile user(String id, UserRole role) => UserProfile(
 
 void main() {
   group('visibilidad y permisos por rol', () {
+    test('solo admin crea objetivos; gestor y supervisor solo los editan', () {
+      expect(ProjectPolicy.canCreateObjective(user('admin', UserRole.admin)),
+          isTrue);
+      for (final role in [
+        UserRole.manager,
+        UserRole.supervisor,
+        UserRole.worker,
+        UserRole.client,
+      ]) {
+        expect(ProjectPolicy.canCreateObjective(user(role.value, role)),
+            isFalse,
+            reason: role.value);
+      }
+      expect(
+          ProjectPolicy.canManageTasks(
+              user('manager', UserRole.manager), project()),
+          isTrue);
+      expect(
+          ProjectPolicy.canManageTasks(
+              user('supervisor', UserRole.supervisor), project()),
+          isTrue);
+    });
     test('admin puede ver y editar toda obra', () {
       expect(
           ProjectPolicy.canView(user('admin', UserRole.admin), project(),

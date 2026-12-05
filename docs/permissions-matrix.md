@@ -2,9 +2,9 @@
 
 | Rol | Pantallas y acciones permitidas | Restricciones reales |
 | --- | --- | --- |
-| Admin | Obras, equipo, catálogo, estructura, finanzas, aprobaciones finales y publicaciones al cliente. | Es el único que crea/edita datos generales de la obra, cambia gestor/supervisor/cliente y publica. |
-| Gestor | Sus obras, estructura, tareas, pesos, progreso interno, finanzas, revisiones `pending_manager` y timeline. | Solo obras cuyo `managerId` coincide; no cambia equipo administrativo, catálogo ni contenido publicado. |
-| Supervisor | Sus obras, estructura operativa, fechas/prioridades, tareas, trabajadores de la obra y revisiones `pending_supervisor`. | No edita la obra general, finanzas, pesos, porcentajes ni timeline administrativo. Solo altera membresías de trabajadores. |
+| Admin | Obras, equipo, catálogo, estructura (único que **crea y elimina objetivos**), finanzas, aprobaciones finales y publicaciones al cliente. | Es el único que crea/edita datos generales de la obra, cambia gestor/supervisor/cliente y publica. |
+| Gestor | Sus obras, edición de objetivos, creación/edición de actividades y tareas, pesos, progreso interno, finanzas, revisiones `pending_manager` y timeline. | Solo obras cuyo `managerId` coincide; no cambia equipo administrativo, catálogo ni contenido publicado. |
+| Supervisor | Sus obras, edición de objetivos (sin pesos), creación/edición de actividades y tareas, fechas/prioridades, tareas, trabajadores de la obra y revisiones `pending_supervisor`. | No edita la obra general, finanzas, pesos, porcentajes ni timeline administrativo. Solo altera membresías de trabajadores. |
 | Trabajador | Sus proyecciones de tarea, avances, evidencias, comentarios, tareas operativas y calendario personal. | No lee `tasks` internos: usa `worker_task_views`, sin pesos, progreso interno ni otros asignados. |
 | Cliente | Rutas `/client`, estado, hitos y galería publicados de sus obras. | No puede leer colecciones internas, evidencias, tareas, finanzas ni perfiles internos. |
 
@@ -32,3 +32,20 @@
 
 `users` no permite al cliente modificar `role`, `isActive`, `uid`, correo ni campos administrativos. Las operaciones de administración y su auditoría son server-only. La consulta del listado se limita a 50 perfiles por carga; la búsqueda de texto se anuncia explícitamente como local a esa página.
 
+## Estabilización MVP (diciembre 2026)
+
+| Acción | Admin | Gestor | Supervisor | Trabajador | Cliente |
+| --- | --- | --- | --- | --- | --- |
+| Crear / eliminar objetivos | Sí | No | No | No | No |
+| Editar objetivos | Sí | Sí, con pesos | Sí, sin pesos ni porcentajes | No | No |
+| Crear / editar actividades y tareas | Sí | Sí, sus obras | Sí, sus obras (sin pesos) | No | No |
+| Leer `user_directory` (nombre, rol, estado) | Sí | Sí | Sí | No | No |
+| Crear tareas operativas | Sí (a Gestor/Supervisor/Trabajador) | Sí (a Supervisor/Trabajador) | Sí (a Trabajador) | No | No |
+
+- `user_directory/{uid}` es una proyección mantenida por la Function
+  `syncUserDirectoryOnWrite`: solo `uid`, `fullName`, `role`, `isActive`. Reemplaza
+  las lecturas de `users` que Gestor y Supervisor tenían prohibidas por reglas y
+  que dejaban vacías las listas de asignación y fallaban al crear tareas.
+- Al retirar un trabajador de la obra, el Supervisor sella `assignedBy` y
+  `assignedAt`, como exigen las reglas de `project_members`.
+- Las reglas se verifican con el emulador: `npm --prefix rules-tests test`.

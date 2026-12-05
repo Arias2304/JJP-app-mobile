@@ -1,0 +1,13 @@
+{
+  "name": "jjp-rules-tests",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "firebase emulators:exec --only firestore --project demo-jjp-rules \"node --test --test-concurrency=1 tests/firestore_rules.test.js\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "firebase": "^11.0.0"
+  }
+}

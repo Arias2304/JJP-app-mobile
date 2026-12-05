@@ -223,6 +223,14 @@ service cloud.firestore {
       }
     }
 
+    // Server-maintained staff directory (uid, fullName, role, isActive only).
+    // Gestor/Supervisor need it to assign people without reading full
+    // profiles. Workers and clients never read it.
+    match /user_directory/{userId} {
+      allow read: if hasRole('admin') || hasRole('manager') || hasRole('supervisor');
+      allow write: if false;
+    }
+
     // Administrative operations are server-only. These receipts and audit
     // records can contain operational metadata and never need client access.
     match /admin_user_operations/{operationId} {
@@ -506,7 +514,10 @@ service cloud.firestore {
 
     match /project_objectives/{objectiveId} {
       allow read: if canReadStructure(resource.data.projectId);
-      allow create: if canManageStructure(request.resource.data.projectId)
+      // Only Admin defines a project's objectives. Gestor and Supervisor edit
+      // them (Supervisor without weights/percentages) but never create or
+      // delete them.
+      allow create: if isAdmin()
         && request.resource.data.projectId is string
         && request.resource.data.title is string
         && request.resource.data.title.size() > 0
@@ -525,7 +536,7 @@ service cloud.firestore {
           (request.resource.data.weight == resource.data.weight
             && request.resource.data.progressPercentage == resource.data.progressPercentage
             && supervisorOperationalFieldsUnchanged(resource.data, request.resource.data)));
-      allow delete: if canManageStructure(resource.data.projectId);
+      allow delete: if isAdmin();
     }
 
     match /project_activities/{activityId} {

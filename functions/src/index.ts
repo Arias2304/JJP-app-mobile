@@ -147,6 +147,48 @@ export const syncProjectAssignableUserOnWrite = onDocumentWritten(
   },
 );
 
+/**
+ * Minimal staff directory. Full `users` profiles (email, phone, audit data)
+ * are readable only by their owner and Admin, but Gestor/Supervisor need
+ * names, roles and active state to assign tasks, operational tasks and team
+ * members. This projection carries exactly that and nothing else.
+ */
+async function syncUserDirectory(uid: string, data?: Record<string, unknown>) {
+  const reference = getFirestore().collection("user_directory").doc(uid);
+  if (!data) {
+    await reference.delete();
+    return;
+  }
+  await reference.set({
+    uid,
+    fullName: typeof data.fullName === "string" && data.fullName.trim().length > 0
+      ? data.fullName.trim() : "Usuario",
+    role: typeof data.role === "string" && managedRoles.has(data.role) ? data.role : null,
+    isActive: data.isActive === true,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+}
+
+export const syncUserDirectoryOnWrite = onDocumentWritten(
+  {document: "users/{userId}", region},
+  async (event) => syncUserDirectory(event.params.userId, event.data?.after.exists
+    ? event.data.after.data() : undefined),
+);
+
+/**
+ * One-time repair for profiles created before `user_directory` existed.
+ * Active admin only; the user base is small, so one call processes everything.
+ */
+export const backfillUserDirectory = onCall({region}, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Sign in first.");
+  await activeAdmin(request.auth.uid);
+  const users = await getFirestore().collection("users").get();
+  for (const user of users.docs) {
+    await syncUserDirectory(user.id, user.data());
+  }
+  return {processed: users.size};
+});
+
 function timestampDate(value: unknown): Date | null {
   return typeof value === "object" && value !== null &&
     "toDate" in value && typeof (value as {toDate?: unknown}).toDate === "function"
@@ -478,9 +520,13 @@ export const createManagedUser = onCall({region}, async (request) => {
       throw new HttpsError("permission-denied", "Invalid idempotency request.");
     }
     if (typeof previous?.targetUserId === "string") return {uid: previous.targetUserId, repeated: true};
-    throw new HttpsError("aborted", "The previous request is still being processed.");
+    // A failed attempt was fully compensated (Auth account deleted/disabled),
+    // so the same request may be retried instead of being stuck forever.
+    if (previous?.status !== "failed") {
+      throw new HttpsError("aborted", "The previous request is still being processed.");
+    }
   }
-  await receipt.create({actorId: request.auth.uid, email, operation: "createUser", status: "processing", createdAt: FieldValue.serverTimestamp()});
+  await receipt.set({actorId: request.auth.uid, email, operation: "createUser", status: "processing", createdAt: FieldValue.serverTimestamp()});
   let authUserId: string | null = null;
   let profileCreated = false;
   try {
@@ -511,11 +557,11 @@ export const createManagedUser = onCall({region}, async (request) => {
     });
     profileCreated = true;
     try {
-      await auditAdminOperation(request.auth.uid, authUser.uid, "user_created", {role, invitationDelivery: "pending_external_email"});
+      await auditAdminOperation(request.auth.uid, authUser.uid, "user_created", {role, invitationDelivery: "firebase_auth_email_from_app"});
     } catch (auditError) {
       logger.error("Created managed user without audit event", {uid: authUser.uid, auditError});
     }
-    return {uid: authUser.uid, invitationDelivery: "pending_external_email"};
+    return {uid: authUser.uid, invitationDelivery: "firebase_auth_email_from_app"};
   } catch (error) {
     if (authUserId !== null && !profileCreated) {
       // Compensate a Firestore failure so a newly created Auth account cannot
@@ -613,8 +659,8 @@ export const requestManagedUserPasswordReset = onCall({region}, async (request) 
   if (!target.exists || target.data()?.isActive !== true) throw new HttpsError("failed-precondition", "The account is not active.");
   const email = managedEmail(target.data()?.email);
   await getAuth().generatePasswordResetLink(email);
-  await auditAdminOperation(request.auth.uid, uid, "password_reset_requested", {delivery: "pending_external_email"});
-  return {delivery: "pending_external_email"};
+  await auditAdminOperation(request.auth.uid, uid, "password_reset_requested", {delivery: "firebase_auth_email_from_app"});
+  return {delivery: "firebase_auth_email_from_app"};
 });
 
 /**

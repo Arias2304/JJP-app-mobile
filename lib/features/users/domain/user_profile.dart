@@ -45,6 +45,20 @@ class UserProfile {
   final String? phoneNumber;
   final Timestamp? lastLoginAt;
 
+  /// Builds a profile from the minimal `user_directory` projection. It has no
+  /// email, phone or audit fields by design.
+  factory UserProfile.fromDirectory(
+      DocumentSnapshot<Map<String, dynamic>> doc) {
+    final data = doc.data() ?? const <String, dynamic>{};
+    return UserProfile(
+      uid: data['uid'] as String? ?? doc.id,
+      fullName: data['fullName'] as String? ?? 'Usuario',
+      email: '',
+      role: UserRoleX.fromValue(data['role']),
+      isActive: data['isActive'] == true,
+    );
+  }
+
   factory UserProfile.fromFirestore(
       DocumentSnapshot<Map<String, dynamic>> doc) {
     final data = doc.data()!;

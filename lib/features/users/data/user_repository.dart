@@ -6,6 +6,10 @@ import '../domain/user_profile.dart';
 abstract interface class UserRepository {
   Stream<UserProfile?> watchByUid(String uid);
   Stream<List<UserProfile>> watchActiveByRole(UserRole role);
+
+  /// Same as [watchActiveByRole] but over the minimal `user_directory`
+  /// projection, readable by Gestor and Supervisor.
+  Stream<List<UserProfile>> watchDirectoryActiveByRole(UserRole role);
   Stream<List<UserProfile>> watchAssignableForProject(
       String projectId, UserRole role);
   Stream<List<UserProfile>> watchManagedUsers({
@@ -33,6 +37,16 @@ class FirestoreUserRepository implements UserRepository {
       .where('isActive', isEqualTo: true)
       .snapshots()
       .map((snapshot) => snapshot.docs.map(UserProfile.fromFirestore).toList());
+
+  @override
+  Stream<List<UserProfile>> watchDirectoryActiveByRole(UserRole role) =>
+      _firestore
+          .collection('user_directory')
+          .where('role', isEqualTo: role.value)
+          .where('isActive', isEqualTo: true)
+          .snapshots()
+          .map((snapshot) =>
+              snapshot.docs.map(UserProfile.fromDirectory).toList());
 
   @override
   Stream<List<UserProfile>> watchAssignableForProject(

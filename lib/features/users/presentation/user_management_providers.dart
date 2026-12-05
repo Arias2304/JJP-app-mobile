@@ -28,7 +28,7 @@ class UserManagementController extends StateNotifier<AsyncValue<void>> {
     }
   }
 
-  Future<String?> create(ManagedUserDraft draft) => _run(() =>
+  Future<ManagedUserCreation?> create(ManagedUserDraft draft) => _run(() =>
       ref.read(userManagementRepositoryProvider).create(draft,
           '${DateTime.now().microsecondsSinceEpoch}_${draft.email.trim().toLowerCase()}'));
 
@@ -45,9 +45,12 @@ class UserManagementController extends StateNotifier<AsyncValue<void>> {
         return true;
       })) == true;
 
+  Future<({int users, int tasks})?> syncProjections() =>
+      _run(() => ref.read(userManagementRepositoryProvider).syncProjections());
+
   Future<bool> resetAccess(UserProfile user) async =>
       (await _run(() async {
-        await ref.read(userManagementRepositoryProvider).resetAccess(user.uid);
+        await ref.read(userManagementRepositoryProvider).resetAccess(user);
         return true;
       })) == true;
 }

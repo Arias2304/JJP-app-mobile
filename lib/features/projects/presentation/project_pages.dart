@@ -463,8 +463,6 @@ class _ProjectDetailBody extends ConsumerWidget {
     final members = ref.watch(projectMembersProvider(project.id));
     final user = ref.watch(currentUserProvider);
     final clientReadOnly = user?.role == UserRole.client;
-    final canManageStructure =
-        user != null && ProjectPolicy.canManageTasks(user, project);
     final canSeeAdministrativeProgress =
         user?.role == UserRole.admin || user?.role == UserRole.manager;
     // Un trabajador solo consulta las tareas que le fueron asignadas. Esto
@@ -551,7 +549,7 @@ class _ProjectDetailBody extends ConsumerWidget {
         Row(children: [
           Text('Objetivos', style: Theme.of(context).textTheme.titleMedium),
           const Spacer(),
-          if (canManageStructure)
+          if (user != null && ProjectPolicy.canCreateObjective(user))
             TextButton.icon(
                 onPressed: () =>
                     context.push('/projects/${project.id}/objectives/new'),

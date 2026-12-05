@@ -17,6 +17,10 @@ flutter run
 npm --prefix functions ci
 npm --prefix functions run build   # "test" and "lint" are just tsc
 
+# Firestore Security Rules tests (emulator on port 8085, needs Java + firebase-tools)
+npm --prefix rules-tests install
+npm --prefix rules-tests test      # tests in rules-tests/tests/firestore_rules.test.js
+
 # Deploy — never run without the user asking explicitly (touches project jjp-julian-260913)
 firebase deploy --only firestore:rules,firestore:indexes,storage,functions
 ```
@@ -61,6 +65,14 @@ firebase deploy --only firestore:rules,firestore:indexes,storage,functions
   client sees only `client_projects`, `client_project_status`,
   `client_project_milestones`, `client_project_media` — written explicitly by Admin.
 - Workers read `worker_task_views` (Function-maintained), not `tasks`.
+- `users` (full profiles) is readable only by its owner and Admin. Gestor and
+  Supervisor resolve people through `user_directory` (Function-maintained:
+  uid, fullName, role, isActive) — `activeUsersProvider` picks the source by
+  actor role; repositories validating people must do the same.
+- Only Admin creates/deletes `project_objectives`; Gestor/Supervisor edit them
+  and create/edit activities and tasks in their projects.
+- Current phase is **stabilization for the Play Store pilot**: fix bugs, no
+  new features. Messages module stays hidden (code kept, no route).
 - `operational_tasks` are independent of the project hierarchy; reviewed only
   by `assignedBy`.
 - Calendar merges `tasks` + `operational_tasks` in memory (`CalendarItem`); there
@@ -75,6 +87,12 @@ firebase deploy --only firestore:rules,firestore:indexes,storage,functions
   collection, field, or query needs matching changes in `firestore.rules`
   (and `storage.rules` / `firestore.indexes.json` when relevant). Route guards
   and the Drawer only improve navigation.
+- Before touching a Firestore read/write path, check the rule for the acting
+  role — most past bugs were app code doing a read the rules deny for
+  Gestor/Supervisor. Add a case to `rules-tests/` for any permission change.
+- Streams use `.valueOrNull ?? []` in many pages, which hides
+  `permission-denied` as an empty list; don't trust an empty list as proof a
+  query is allowed.
 - Never expose internal data to `client`: no reads of `projects`, `tasks`,
   reports, metrics, financials or internal evidence from client screens.
 - Errors shown to users go through `AppErrorMapper`; never interpolate an

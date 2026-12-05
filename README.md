@@ -186,7 +186,7 @@ firebase deploy --only functions
 ```
 
 `firebase.json` ejecuta la compilación TypeScript antes de desplegar. La
-Function usa inicialmente `us-central1`; escoge una región distinta antes del
+Function usa `southamerica-east1` (São Paulo, junto a Firestore); escoge una región distinta antes del
 primer despliegue si la infraestructura del proyecto lo requiere. Cloud
 Messaging debe estar habilitado para la app Android con el mismo application
 ID; nunca agregues Server Keys, service accounts ni secretos al cliente.
@@ -696,3 +696,48 @@ npm --prefix functions run build
 firebase deploy --only functions,firestore:rules,firestore:indexes
 ```
 
+## Estabilización MVP (diciembre 2026)
+
+Correcciones de permisos e integración previas al piloto en Google Play. No se
+agregaron funcionalidades nuevas.
+
+- **Gestor y Supervisor ya pueden asignar personas.** Las listas de
+  trabajadores/supervisores y la validación al crear o editar tareas, equipo de
+  obra y tareas operativas leían `users`, que las reglas solo permiten al Admin.
+  Ahora usan `user_directory`, una proyección mínima (nombre, rol, estado)
+  mantenida por la Function `syncUserDirectoryOnWrite`.
+- **Solo el Admin crea y elimina objetivos.** Gestor y Supervisor los editan
+  (el Supervisor sin pesos ni porcentajes). Aplica en la app, el router y las
+  reglas.
+- **Retiro de trabajadores por Supervisor:** la actualización incluye
+  `assignedBy`/`assignedAt`, requeridos por las reglas. Volver a asignar a un
+  trabajador ya no falla por un evento de timeline duplicado.
+- **Usuarios nuevos pueden ingresar:** tras `createManagedUser` la app envía
+  el correo de Firebase Auth para definir contraseña; **Restablecer acceso**
+  también lo envía. Una creación fallida puede reintentarse.
+- **Dashboard:** las tareas se consultan solo en estado abierto y, para
+  Gestor/Supervisor, por obra (sin el tope silencioso de 30 obras), así el
+  historial de tareas terminadas no oculta vencimientos.
+- El nombre visible en Android es **JJP Ingeniería**. Mensajes sigue fuera de
+  la navegación.
+
+### Despliegue de esta versión
+
+```bash
+npm --prefix functions ci
+firebase deploy --only functions,firestore:rules,firestore:indexes
+```
+
+Después, como Admin, abre **Usuarios → ⋮ → Sincronizar datos de asignación**
+una vez. Llena `user_directory` y `worker_task_views` con los datos
+existentes; los cambios posteriores se sincronizan solos.
+
+### Verificación
+
+```bash
+flutter analyze && flutter test
+npm --prefix functions run build
+npm --prefix rules-tests install && npm --prefix rules-tests test   # requiere Java
+```
+
+El workflow `.github/workflows/ci.yml` ejecuta las tres verificaciones en cada push.

@@ -29,6 +29,10 @@ abstract final class ProjectPolicy {
       actor.role == UserRole.admin ||
       (actor.role == UserRole.supervisor && project.supervisorId == actor.uid) ||
       (actor.role == UserRole.manager && project.managerId == actor.uid);
+  /// Objectives define the project scope: only Admin creates them. Gestor and
+  /// Supervisor may still edit them through [canManageTasks].
+  static bool canCreateObjective(UserProfile actor) =>
+      actor.role == UserRole.admin;
   static bool canCreateTask(UserProfile actor, Project project) =>
       canManageTasks(actor, project);
   static bool canAssignTask(UserProfile actor, Project project) =>
