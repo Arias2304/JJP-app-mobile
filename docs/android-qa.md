@@ -6,9 +6,19 @@ tokens, or private keys.
 
 ## Configuration inspected
 
-- The Android Application ID, namespace and `google-services.json` client
-  match: `com.example.jjp_ingenieria`. Do not change it without registering the
-  new ID in Firebase and regenerating its configuration.
+- The Android Application ID and namespace are the definitive
+  `co.jjpingenieria.app` (Firebase app `1:981377785080:android:33a1223886a58867ddaf0d`).
+  It cannot change once published on Google Play. `google-services.json` and
+  `lib/firebase_options.dart` were generated with
+  `flutterfire configure --project=jjp-julian-260913 --platforms=android --android-package-name=co.jjpingenieria.app`.
+  The previous app `com.example.jjp_ingenieria` stays registered in Firebase
+  (still listed in `google-services.json`) so already-installed QA builds keep
+  working; remove it only after every tester has the new APK.
+- Installs of the old ID and the new ID are **different apps** on a device:
+  testers must uninstall the old one. Each install registers its own FCM token.
+- SHA-1/SHA-256: not required today (Email/Password auth only; no Google
+  Sign-In, phone auth, App Check or Dynamic Links). Register the QA and Play
+  App Signing certificates before adding any of those.
 - The Firebase client configuration points to `jjp-julian-260913`. The
   repository cannot establish whether this is development, staging, or
   production. Before distributing, the project owner must confirm that it is
