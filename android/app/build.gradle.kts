@@ -40,7 +40,7 @@ val missingQaSigningValues = listOf(
 ).filter { it.second.isNullOrBlank() }.map { it.first }
 
 android {
-    namespace = "com.example.jjp_ingenieria"
+    namespace = "co.jjpingenieria.app"
     compileSdk = flutter.compileSdkVersion
     // Android Studio installed this NDK revision. Keeping it explicit prevents
     // Gradle from trying to provision Flutter's older default revision.
@@ -52,8 +52,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.jjp_ingenieria"
+        applicationId = "co.jjpingenieria.app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

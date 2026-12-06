@@ -7,6 +7,25 @@
   "client": [
     {
       "client_info": {
+        "mobilesdk_app_id": "1:981377785080:android:33a1223886a58867ddaf0d",
+        "android_client_info": {
+          "package_name": "co.jjpingenieria.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBdMY4fxDTrLz3okAVhiCYd3Wllqmzx1cw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
         "mobilesdk_app_id": "1:981377785080:android:51beedf5ae09decbddaf0d",
         "android_client_info": {
           "package_name": "com.example.jjp_ingenieria"

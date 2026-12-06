@@ -1,4 +1,4 @@
-package com.example.jjp_ingenieria
+package co.jjpingenieria.app
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
