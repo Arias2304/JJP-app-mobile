@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../features/auth/presentation/auth_providers.dart';
@@ -69,6 +70,8 @@ class ProfilePage extends ConsumerWidget {
               _ProfileRow(label: 'Rol', value: user.role!.label),
             ]),
           ),
+          const SizedBox(height: 14),
+          const _InstalledVersion(),
           const Spacer(),
           SizedBox(
               width: double.infinity,
@@ -87,6 +90,29 @@ class ProfilePage extends ConsumerWidget {
       ),
     );
   }
+}
+
+class _InstalledVersion extends StatelessWidget {
+  const _InstalledVersion();
+
+  @override
+  Widget build(BuildContext context) => AppCard(
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+        child: FutureBuilder<PackageInfo>(
+          future: PackageInfo.fromPlatform(),
+          builder: (context, snapshot) {
+            final info = snapshot.data;
+            final version = info == null
+                ? 'Version instalada: cargando...'
+                : 'Version instalada: ${info.version}+${info.buildNumber}';
+            return Text(version,
+                style: const TextStyle(
+                    color: AppColors.muted,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700));
+          },
+        ),
+      );
 }
 
 class _ProfileRow extends StatelessWidget {

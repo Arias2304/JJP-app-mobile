@@ -30,17 +30,19 @@ class _ProjectTeamPageState extends ConsumerState<ProjectTeamPage> {
     final memberList =
         ref.watch(projectMembersProvider(widget.projectId)).valueOrNull;
     final actor = ref.watch(currentUserProvider);
-    final supervisors =
-        ref.watch(activeUsersProvider(UserRole.supervisor)).valueOrNull ?? [];
-    final managers =
-        ref.watch(activeUsersProvider(UserRole.manager)).valueOrNull ?? [];
-    final clients =
-        ref.watch(activeUsersProvider(UserRole.client)).valueOrNull ?? [];
-    final workers =
-        ref.watch(activeUsersProvider(UserRole.worker)).valueOrNull ?? [];
     if (project == null || memberList == null || actor == null)
       return const Scaffold(body: AppLoader());
-    final canManage = ProjectPolicy.canEditProject(actor, project);
+    final isAdmin = actor.role == UserRole.admin;
+    List<UserProfile> people(UserRole role) => (isAdmin
+            ? ref.watch(activeUsersProvider(role))
+            : ref.watch(projectAssignableUsersProvider(
+                (projectId: project.id, role: role))))
+        .valueOrNull ?? const [];
+    final supervisors = people(UserRole.supervisor);
+    final managers = people(UserRole.manager);
+    final clients = people(UserRole.client);
+    final workers = people(UserRole.worker);
+    final canManage = ProjectPolicy.canManageProjectTeam(actor, project);
     if (!canManage)
       return const Scaffold(
           body: Center(
@@ -57,7 +59,6 @@ class _ProjectTeamPageState extends ConsumerState<ProjectTeamPage> {
           .map((m) => m.userId));
     }
     final action = ref.watch(projectActionProvider);
-    final isAdmin = actor.role == UserRole.admin;
     return Scaffold(
       appBar: AppBar(title: const Text('Equipo de obra')),
       body: ListView(

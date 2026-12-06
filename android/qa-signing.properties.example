@@ -1,0 +1,6 @@
+# Copy this file to android/qa-signing.properties only on a secure build host.
+# Do not commit the copied file or the referenced keystore.
+storeFile=app/qa-release.keystore
+storePassword=SET_IN_SECURE_SECRET_STORE
+keyAlias=SET_IN_SECURE_SECRET_STORE
+keyPassword=SET_IN_SECURE_SECRET_STORE

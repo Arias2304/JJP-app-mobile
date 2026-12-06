@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../users/domain/user_profile.dart';
+import '../domain/project_policy.dart';
 import '../domain/project.dart';
 import '../domain/project_objective.dart';
 import '../domain/task_objective.dart';
@@ -57,14 +58,13 @@ class FirestoreProjectObjectiveRepository
       {required Project project,
       required ProjectObjectiveDraft draft,
       required UserProfile actor}) async {
-    _allowed(actor, project);
+    if (!ProjectPolicy.canCreateObjective(actor)) {
+      throw StateError('Solo el administrador puede crear objetivos.');
+    }
     final error = draft.validate();
     if (error != null) throw ArgumentError(error);
     final weightError = draft.validateWeight();
     if (weightError != null) throw ArgumentError(weightError);
-    if (draft.weight != null && actor.role == UserRole.supervisor) {
-      throw StateError('Un supervisor no puede configurar pesos.');
-    }
     final ref = _objectives.doc();
     await ref.set({
       ...ProjectObjective(

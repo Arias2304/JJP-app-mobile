@@ -1,5 +1,32 @@
 # JJP Ingeniería — Sprint 3 · HU 3.2
 
+## APK Android para QA interno
+
+La preparación de firma segura, compilación local, instalación, distribución
+manual/Firebase App Distribution, workflow manual de GitHub Actions y checklist
+de dispositivo está documentada en [docs/android-qa.md](docs/android-qa.md).
+No se publica en Google Play ni se distribuye automáticamente a clientes.
+
+## HU 4.7.3: navegación lateral por rol
+
+La navegación principal usa `AppNavigationScaffold` y el Drawer reutilizable
+`AppNavigationDrawer`; ya no hay barra de navegación inferior. La configuración
+tipada `AppNavigationItem` en `lib/shared/widgets/app_navigation_drawer.dart`
+es la fuente única de las opciones visibles por rol y solo enlaza rutas ya
+declaradas en `app_router.dart`.
+
+- Admin: Inicio, Obras, Usuarios, Tareas operativas, Calendario y Notificaciones.
+- Gestor/Supervisor: Inicio, Mis obras, Tareas, Tareas operativas, Calendario y Notificaciones.
+- Trabajador: Inicio, Mis tareas, Tareas operativas, Calendario y Notificaciones.
+- Cliente: Inicio, Mis obras y Notificaciones.
+
+Las secciones sin listado global funcional (Aprobaciones y Equipo) continúan
+dentro de la obra correspondiente y no se muestran como destinos ficticios.
+El Drawer no sustituye `AccessGuard`, las redirecciones de `go_router` ni las
+reglas de Firebase: esas capas continúan aplicando a enlaces profundos. Las
+rutas de detalle conservan Atrás; Perfil se abre como detalle y el cierre de
+sesión reutiliza `AuthController`, incluida la desactivación FCM existente.
+
 Aplicación Flutter para gestión de obras con autenticación, roles, proyectos,
 tareas y persistencia real en Cloud Firestore. Este Sprint incorpora objetivos
 ponderados y la HU 3.2 de reportes de avance internos con fotografías en
@@ -159,7 +186,7 @@ firebase deploy --only functions
 ```
 
 `firebase.json` ejecuta la compilación TypeScript antes de desplegar. La
-Function usa inicialmente `us-central1`; escoge una región distinta antes del
+Function usa `southamerica-east1` (São Paulo, junto a Firestore); escoge una región distinta antes del
 primer despliegue si la infraestructura del proyecto lo requiere. Cloud
 Messaging debe estar habilitado para la app Android con el mismo application
 ID; nunca agregues Server Keys, service accounts ni secretos al cliente.
@@ -652,3 +679,65 @@ confirme que no intervienen supervisor ni admin. Despliegue con:
 ```bash
 firebase deploy --only firestore:rules,firestore:indexes,storage
 ```
+## HU 4.7.2: Administración de usuarios, roles y accesos
+
+El módulo **Usuarios** está disponible solamente para administradores en `/admin/users`. Permite consultar la primera página de 50 perfiles, filtrar por rol/estado, buscar dentro de esa página, crear cuentas, editar nombre y teléfono, cambiar rol, activar/desactivar y consultar las obras relacionadas en `project_members`. Las rutas y Firestore Rules bloquean a cualquier otro rol; la interfaz no es el control de seguridad.
+
+Las cinco opciones de rol son exactamente `admin`, `manager`, `supervisor`, `worker` y `client`. Los datos administrativos sensibles se hacen mediante Functions: `createManagedUser`, `updateManagedUser`, `setManagedUserActive` y `requestManagedUserPasswordReset`. Nunca se crea una cuenta desde la sesión Firebase Auth del administrador. Las Functions verifican el perfil activo del actor en Firestore, protegen al último administrador activo y rechazan cambios de rol mientras haya membresías activas incompatibles.
+
+La creación usa un recibo idempotente y compensa la cuenta de Authentication si falla la creación del perfil. Al desactivar se bloquea Auth, se revocan refresh tokens y se inactivan dispositivos FCM; los datos históricos y las membresías no se eliminan. `admin_audit_events` conserva una auditoría privada con actor, destinatario, operación y fecha.
+
+Actualmente no hay proveedor de correo transaccional configurado. Las Functions pueden generar el enlace seguro de contraseña, pero no lo devuelven ni lo almacenan ni afirman haberlo enviado: la auditoría marca la entrega como pendiente de correo externo. Antes de usar invitaciones o restablecimientos en producción, integra un proveedor de correo seguro dentro de la Function y actualiza ese estado con el resultado real.
+
+Despliegue (no se ejecuta automáticamente):
+
+```bash
+npm --prefix functions run build
+firebase deploy --only functions,firestore:rules,firestore:indexes
+```
+
+## Estabilización MVP (diciembre 2026)
+
+Correcciones de permisos e integración previas al piloto en Google Play. No se
+agregaron funcionalidades nuevas.
+
+- **Gestor y Supervisor ya pueden asignar personas.** Las listas de
+  trabajadores/supervisores y la validación al crear o editar tareas, equipo de
+  obra y tareas operativas leían `users`, que las reglas solo permiten al Admin.
+  Ahora usan `user_directory`, una proyección mínima (nombre, rol, estado)
+  mantenida por la Function `syncUserDirectoryOnWrite`.
+- **Solo el Admin crea y elimina objetivos.** Gestor y Supervisor los editan
+  (el Supervisor sin pesos ni porcentajes). Aplica en la app, el router y las
+  reglas.
+- **Retiro de trabajadores por Supervisor:** la actualización incluye
+  `assignedBy`/`assignedAt`, requeridos por las reglas. Volver a asignar a un
+  trabajador ya no falla por un evento de timeline duplicado.
+- **Usuarios nuevos pueden ingresar:** tras `createManagedUser` la app envía
+  el correo de Firebase Auth para definir contraseña; **Restablecer acceso**
+  también lo envía. Una creación fallida puede reintentarse.
+- **Dashboard:** las tareas se consultan solo en estado abierto y, para
+  Gestor/Supervisor, por obra (sin el tope silencioso de 30 obras), así el
+  historial de tareas terminadas no oculta vencimientos.
+- El nombre visible en Android es **JJP Ingeniería**. Mensajes sigue fuera de
+  la navegación.
+
+### Despliegue de esta versión
+
+```bash
+npm --prefix functions ci
+firebase deploy --only functions,firestore:rules,firestore:indexes
+```
+
+Después, como Admin, abre **Usuarios → ⋮ → Sincronizar datos de asignación**
+una vez. Llena `user_directory` y `worker_task_views` con los datos
+existentes; los cambios posteriores se sincronizan solos.
+
+### Verificación
+
+```bash
+flutter analyze && flutter test
+npm --prefix functions run build
+npm --prefix rules-tests install && npm --prefix rules-tests test   # requiere Java
+```
+
+El workflow `.github/workflows/ci.yml` ejecuta las tres verificaciones en cada push.

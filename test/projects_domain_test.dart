@@ -36,6 +36,28 @@ UserProfile user(String id, UserRole role) => UserProfile(
 
 void main() {
   group('visibilidad y permisos por rol', () {
+    test('solo admin crea objetivos; gestor y supervisor solo los editan', () {
+      expect(ProjectPolicy.canCreateObjective(user('admin', UserRole.admin)),
+          isTrue);
+      for (final role in [
+        UserRole.manager,
+        UserRole.supervisor,
+        UserRole.worker,
+        UserRole.client,
+      ]) {
+        expect(ProjectPolicy.canCreateObjective(user(role.value, role)),
+            isFalse,
+            reason: role.value);
+      }
+      expect(
+          ProjectPolicy.canManageTasks(
+              user('manager', UserRole.manager), project()),
+          isTrue);
+      expect(
+          ProjectPolicy.canManageTasks(
+              user('supervisor', UserRole.supervisor), project()),
+          isTrue);
+    });
     test('admin puede ver y editar toda obra', () {
       expect(
           ProjectPolicy.canView(user('admin', UserRole.admin), project(),
@@ -46,15 +68,19 @@ void main() {
               user('admin', UserRole.admin), project()),
           isTrue);
     });
-    test('supervisor solo puede editar su obra', () {
+    test('supervisor no puede editar datos generales, pero gestiona su equipo', () {
       expect(
           ProjectPolicy.canEditProject(
               user('supervisor', UserRole.supervisor), project()),
-          isTrue);
+          isFalse);
       expect(
           ProjectPolicy.canEditProject(
               user('other', UserRole.supervisor), project()),
           isFalse);
+      expect(
+          ProjectPolicy.canManageProjectTeam(
+              user('supervisor', UserRole.supervisor), project()),
+          isTrue);
     });
     test('gestor solo administra la estructura de su propia obra', () {
       expect(
@@ -64,6 +90,14 @@ void main() {
       expect(
           ProjectPolicy.canManageTasks(
               user('other', UserRole.manager), project()),
+          isFalse);
+      expect(
+          ProjectPolicy.canConfigureWeights(
+              user('manager', UserRole.manager), project()),
+          isTrue);
+      expect(
+          ProjectPolicy.canConfigureWeights(
+              user('supervisor', UserRole.supervisor), project()),
           isFalse);
     });
     test('worker y client solo ven obras de las que son miembros', () {

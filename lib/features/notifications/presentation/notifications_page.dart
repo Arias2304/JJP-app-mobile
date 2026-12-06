@@ -7,7 +7,7 @@ import '../../../core/services/notification_navigation_service.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_empty_state.dart';
 import '../../../shared/widgets/app_error_state.dart';
-import '../../../shared/widgets/bottom_navigation.dart';
+import '../../../shared/widgets/app_navigation_drawer.dart';
 import '../domain/app_notification.dart';
 import 'notification_providers.dart';
 
@@ -17,10 +17,10 @@ class NotificationsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final notifications = ref.watch(notificationsProvider);
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Notificaciones'),
-        actions: [
+    return AppNavigationScaffold(
+      title: 'Notificaciones',
+      showNotifications: false,
+      actions: [
           TextButton(
             onPressed:
                 notifications.valueOrNull?.any((item) => !item.isRead) == true
@@ -30,8 +30,7 @@ class NotificationsPage extends ConsumerWidget {
                     : null,
             child: const Text('Marcar todas'),
           ),
-        ],
-      ),
+      ],
       body: notifications.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => AppErrorState(
@@ -49,7 +48,6 @@ class NotificationsPage extends ConsumerWidget {
                     _NotificationTile(item: items[index]),
               ),
       ),
-      bottomNavigationBar: const JjpBottomNavigation(),
     );
   }
 }

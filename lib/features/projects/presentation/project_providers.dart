@@ -111,19 +111,46 @@ final myActivityTasksProvider = StreamProvider.autoDispose
           .watch(taskRepositoryProvider)
           .watchAssignedToActivity(user.uid, ids.activityId, ids.projectId);
 });
-final taskProvider = StreamProvider.autoDispose.family<ProjectTask?, String>(
-    (ref, id) => ref.watch(taskRepositoryProvider).watchById(id));
+final taskProvider = StreamProvider.autoDispose.family<ProjectTask?, String>((ref, id) {
+  final user = ref.watch(currentUserProvider);
+  if (user?.role == UserRole.worker) {
+    return ref.watch(taskRepositoryProvider).watchWorkerTask(user!.uid, id);
+  }
+  return ref.watch(taskRepositoryProvider).watchById(id);
+});
 final taskObjectivesProvider = StreamProvider.autoDispose
     .family<List<TaskObjective>, String>((ref, taskId) {
   final task = ref.watch(taskProvider(taskId)).valueOrNull;
+  final user = ref.watch(currentUserProvider);
   if (task == null) return Stream.value(const []);
+  // Hierarchical tasks use the objective name embedded in worker_task_views;
+  // reading task_objectives would expose weights and internal progress.
+  if (user?.role == UserRole.worker && task.activityId != null) {
+    return Stream.value(const []);
+  }
   return ref
       .watch(taskObjectiveRepositoryProvider)
       .watchByTask(taskId, task.projectId);
 });
+/// Active users of [role] visible to the current actor. Admin reads full
+/// profiles; Gestor/Supervisor read the minimal `user_directory` projection
+/// (Firestore Rules deny them `users`). Other roles get an empty list.
 final activeUsersProvider = StreamProvider.autoDispose
-    .family<List<UserProfile>, UserRole>((ref, role) =>
-        ref.watch(userRepositoryProvider).watchActiveByRole(role));
+    .family<List<UserProfile>, UserRole>((ref, role) {
+  final actorRole = ref.watch(currentUserProvider.select((user) => user?.role));
+  final repository = ref.watch(userRepositoryProvider);
+  return switch (actorRole) {
+    UserRole.admin => repository.watchActiveByRole(role),
+    UserRole.manager ||
+    UserRole.supervisor =>
+      repository.watchDirectoryActiveByRole(role),
+    _ => Stream.value(const <UserProfile>[]),
+  };
+});
+final projectAssignableUsersProvider = StreamProvider.autoDispose.family<
+    List<UserProfile>, ({String projectId, UserRole role})>((ref, value) => ref
+        .watch(userRepositoryProvider)
+        .watchAssignableForProject(value.projectId, value.role));
 final myTasksProvider = StreamProvider.autoDispose<List<ProjectTask>>((ref) {
   final user = ref.watch(currentUserProvider);
   return user == null

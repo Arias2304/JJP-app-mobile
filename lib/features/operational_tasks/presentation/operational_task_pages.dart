@@ -10,7 +10,7 @@ import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_empty_state.dart';
 import '../../../shared/widgets/app_error_state.dart';
 import '../../../shared/widgets/app_loader.dart';
-import '../../../shared/widgets/bottom_navigation.dart';
+import '../../../shared/widgets/app_navigation_drawer.dart';
 import '../../projects/domain/project.dart';
 import '../../projects/presentation/project_providers.dart';
 import '../../users/domain/user_profile.dart';
@@ -27,22 +27,19 @@ class OperationalTasksPage extends ConsumerWidget {
             .contains(user.role);
     return DefaultTabController(
       length: canCreate ? 2 : 1,
-      child: Scaffold(
-        bottomNavigationBar: const JjpBottomNavigation(),
-        appBar: AppBar(
-          title: const Text('Tareas operativas'),
-          bottom: TabBar(tabs: [
-            const Tab(text: 'Mis tareas'),
-            if (canCreate) const Tab(text: 'Asignadas')
-          ]),
-          actions: [
-            if (canCreate)
-              IconButton(
-                  tooltip: 'Nueva tarea',
-                  onPressed: () => context.push('/operational-tasks/create'),
-                  icon: const Icon(Icons.add_task_outlined))
-          ],
-        ),
+      child: AppNavigationScaffold(
+        title: 'Tareas operativas',
+        bottom: TabBar(tabs: [
+          const Tab(text: 'Mis tareas'),
+          if (canCreate) const Tab(text: 'Asignadas')
+        ]),
+        actions: [
+          if (canCreate)
+            IconButton(
+                tooltip: 'Nueva tarea',
+                onPressed: () => context.push('/operational-tasks/create'),
+                icon: const Icon(Icons.add_task_outlined))
+        ],
         body: TabBarView(children: [
           const _TaskListView(assigned: false),
           if (canCreate) const _TaskListView(assigned: true)

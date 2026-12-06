@@ -5,7 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_error_state.dart';
-import '../../../shared/widgets/bottom_navigation.dart';
+import '../../../shared/widgets/app_navigation_drawer.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../../calendar/domain/calendar_item.dart';
 import '../../calendar/presentation/calendar_providers.dart';
@@ -23,13 +23,10 @@ class DashboardPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(accessStateProvider).valueOrNull?.user;
     final activeRole = role ?? user?.role ?? UserRole.worker;
-    return Scaffold(
-      body: SafeArea(
-        child: activeRole == UserRole.client
-            ? ClientHomePage(userName: user?.fullName ?? 'Cliente')
-            : _RoleDashboard(user: user, role: activeRole),
-      ),
-      bottomNavigationBar: const JjpBottomNavigation(),
+    return AppNavigationScaffold(
+      body: activeRole == UserRole.client
+          ? ClientHomePage(userName: user?.fullName ?? 'Cliente')
+          : _RoleDashboard(user: user, role: activeRole),
     );
   }
 }
@@ -85,6 +82,11 @@ class _DashboardContent extends ConsumerWidget {
           icon: Icons.insights_outlined, subtitle: 'Obras activas configuradas',
           onTap: () => context.push('/projects'),
         ),
+      if (summary.role == UserRole.admin)
+        DashboardMetricCard(
+          title: 'Usuarios', value: 'Gestionar', icon: Icons.people_alt_outlined,
+          subtitle: 'Roles y accesos', onTap: () => context.push('/admin/users'),
+        ),
       if (!worker)
         DashboardMetricCard(
           title: 'Avances por revisar', value: '${summary.pendingReports.length}',
@@ -139,7 +141,7 @@ class _DashboardContent extends ConsumerWidget {
       if (!worker && summary.role == UserRole.supervisor) ...[
         _SectionTitle('Pendientes operativos'), _OperationalSummary(summary: summary),
       ],
-      _SectionTitle('Obras'), _Projects(summary: summary),
+      if (!worker) ...[_SectionTitle('Obras'), _Projects(summary: summary)],
     ]);
   }
 

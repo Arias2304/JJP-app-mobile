@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../progress_reports/domain/task_progress_report.dart';
 import '../../projects/domain/project_task.dart';
+import '../../users/domain/user_profile.dart';
 import '../../project_timeline/domain/project_timeline_event.dart';
 import '../../operational_tasks/domain/operational_task.dart';
 import '../../operational_tasks/presentation/operational_task_providers.dart';
@@ -13,27 +14,37 @@ import '../domain/dashboard_summary.dart';
 final dashboardTasksProvider =
     StreamProvider.autoDispose<List<ProjectTask>>((ref) {
   final actor = ref.watch(currentUserProvider);
-  final projects = ref.watch(projectsProvider).valueOrNull ?? const [];
   if (actor == null) return Stream.value(const []);
-  return ref
-      .watch(dashboardRepositoryProvider)
-      .watchTasks(actor, projects.map((project) => project.id).toList());
+  final projectIds = actor.role == UserRole.worker
+      ? const <String>[]
+      : (ref.watch(projectsProvider).valueOrNull ?? const [])
+          .map((project) => project.id)
+          .toList();
+  return ref.watch(dashboardRepositoryProvider).watchTasks(actor, projectIds);
 });
 
 final dashboardRecentReportsProvider =
     StreamProvider.autoDispose<List<TaskProgressReport>>((ref) {
   final actor = ref.watch(currentUserProvider);
-  final projects = ref.watch(projectsProvider).valueOrNull ?? const [];
   if (actor == null) return Stream.value(const []);
-  return ref.watch(dashboardRepositoryProvider).watchRecentReports(
-      actor, projects.map((project) => project.id).toList());
+  final projectIds = actor.role == UserRole.worker
+      ? const <String>[]
+      : (ref.watch(projectsProvider).valueOrNull ?? const [])
+          .map((project) => project.id)
+          .toList();
+  return ref
+      .watch(dashboardRepositoryProvider)
+      .watchRecentReports(actor, projectIds);
 });
 
 final dashboardPendingReportsProvider =
     StreamProvider.autoDispose<List<TaskProgressReport>>((ref) {
   final actor = ref.watch(currentUserProvider);
-  final projects = ref.watch(projectsProvider).valueOrNull ?? const [];
   if (actor == null) return Stream.value(const []);
+  if (actor.role == UserRole.worker || actor.role == UserRole.client) {
+    return Stream.value(const []);
+  }
+  final projects = ref.watch(projectsProvider).valueOrNull ?? const [];
   return ref.watch(dashboardRepositoryProvider).watchPendingReports(
       actor, projects.map((project) => project.id).toList());
 });
@@ -41,8 +52,11 @@ final dashboardPendingReportsProvider =
 final dashboardTimelineProvider =
     StreamProvider.autoDispose<List<ProjectTimelineEvent>>((ref) {
   final actor = ref.watch(currentUserProvider);
-  final projects = ref.watch(projectsProvider).valueOrNull ?? const [];
   if (actor == null) return Stream.value(const []);
+  if (actor.role != UserRole.admin && actor.role != UserRole.manager) {
+    return Stream.value(const []);
+  }
+  final projects = ref.watch(projectsProvider).valueOrNull ?? const [];
   return ref.watch(dashboardRepositoryProvider).watchRecentTimeline(
       actor, projects.map((project) => project.id).toList());
 });
@@ -50,40 +64,59 @@ final dashboardTimelineProvider =
 final dashboardInternalProgressProvider =
     StreamProvider.autoDispose<Map<String, num>>((ref) {
   final actor = ref.watch(currentUserProvider);
-  final projects = ref.watch(projectsProvider).valueOrNull ?? const [];
   if (actor == null) return Stream.value(const {});
+  if (actor.role != UserRole.admin && actor.role != UserRole.manager) {
+    return Stream.value(const {});
+  }
+  final projects = ref.watch(projectsProvider).valueOrNull ?? const [];
   return ref.watch(dashboardRepositoryProvider).watchInternalProgress(
       actor, projects.map((project) => project.id).toList());
 });
 
 /// Role-scoped composition; no widget queries Firestore to calculate a card.
-final dashboardSummaryProvider = Provider.autoDispose<AsyncValue<DashboardSummary>>((ref) {
+final dashboardSummaryProvider =
+    Provider.autoDispose<AsyncValue<DashboardSummary>>((ref) {
   final actor = ref.watch(currentUserProvider);
   if (actor?.role == null) return const AsyncLoading();
-  final values = [
-    ref.watch(projectsProvider),
+  final role = actor!.role!;
+  final isWorker = role == UserRole.worker;
+  final values = <AsyncValue<Object?>>[
+    if (!isWorker) ref.watch(projectsProvider),
     ref.watch(dashboardTasksProvider),
     ref.watch(dashboardRecentReportsProvider),
-    ref.watch(dashboardPendingReportsProvider),
+    if (!isWorker) ref.watch(dashboardPendingReportsProvider),
     ref.watch(myOperationalTasksProvider),
-    ref.watch(pendingOperationalReviewsProvider),
-    ref.watch(dashboardTimelineProvider),
-    ref.watch(dashboardInternalProgressProvider),
+    if (!isWorker) ref.watch(pendingOperationalReviewsProvider),
+    if (!isWorker) ref.watch(dashboardTimelineProvider),
+    if (!isWorker) ref.watch(dashboardInternalProgressProvider),
     ref.watch(unreadNotificationsCountProvider),
   ];
   final error = values.where((value) => value.hasError).firstOrNull;
   if (error != null) return AsyncError(error.error!, error.stackTrace!);
   if (values.any((value) => value.isLoading)) return const AsyncLoading();
   return AsyncData(DashboardSummary(
-    role: actor!.role!,
-    projects: ref.read(projectsProvider).valueOrNull ?? const [],
+    role: role,
+    projects: isWorker
+        ? const []
+        : ref.read(projectsProvider).valueOrNull ?? const [],
     tasks: ref.read(dashboardTasksProvider).valueOrNull ?? const [],
     reports: ref.read(dashboardRecentReportsProvider).valueOrNull ?? const [],
-    pendingReports: ref.read(dashboardPendingReportsProvider).valueOrNull ?? const [],
-    operationalTasks: ref.read(myOperationalTasksProvider).valueOrNull ?? const <OperationalTask>[],
-    pendingOperationalReviews: ref.read(pendingOperationalReviewsProvider).valueOrNull ?? const <OperationalTask>[],
-    timeline: ref.read(dashboardTimelineProvider).valueOrNull ?? const [],
-    internalProgress: ref.read(dashboardInternalProgressProvider).valueOrNull ?? const {},
-    unreadNotifications: ref.read(unreadNotificationsCountProvider).valueOrNull ?? 0,
+    pendingReports: isWorker
+        ? const []
+        : ref.read(dashboardPendingReportsProvider).valueOrNull ?? const [],
+    operationalTasks: ref.read(myOperationalTasksProvider).valueOrNull ??
+        const <OperationalTask>[],
+    pendingOperationalReviews: isWorker
+        ? const <OperationalTask>[]
+        : ref.read(pendingOperationalReviewsProvider).valueOrNull ??
+            const <OperationalTask>[],
+    timeline: isWorker
+        ? const []
+        : ref.read(dashboardTimelineProvider).valueOrNull ?? const [],
+    internalProgress: isWorker
+        ? const {}
+        : ref.read(dashboardInternalProgressProvider).valueOrNull ?? const {},
+    unreadNotifications:
+        ref.read(unreadNotificationsCountProvider).valueOrNull ?? 0,
   ));
 });

@@ -9,8 +9,9 @@ import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/errors/app_error_mapper.dart';
 import '../../../shared/widgets/app_card.dart';
+import '../../../shared/widgets/app_error_state.dart';
 import '../../../shared/widgets/app_loader.dart';
-import '../../../shared/widgets/bottom_navigation.dart';
+import '../../../shared/widgets/app_navigation_drawer.dart';
 import '../../users/domain/user_profile.dart';
 import '../../progress_reports/presentation/progress_report_page.dart';
 import '../../client/presentation/client_publication_widgets.dart';
@@ -43,65 +44,60 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
   Widget build(BuildContext context) {
     final projects = ref.watch(projectsProvider);
     final user = ref.watch(currentUserProvider);
-    return Scaffold(
-        bottomNavigationBar: const JjpBottomNavigation(),
-        body: SafeArea(
-            child: projects.when(
-                loading: () => const AppLoader(),
-                error: (e, _) => _ErrorBody(message: '$e'),
-                data: (items) {
-                  final shown = items
-                      .where((p) =>
-                          (_filter == null || p.status == _filter) &&
-                          ('${p.name} ${p.address} ${p.projectNumber}'
-                              .toLowerCase()
-                              .contains(_query.toLowerCase())))
-                      .toList();
-                  return ListView(
-                      padding: const EdgeInsets.fromLTRB(18, 22, 18, 20),
-                      children: [
-                        Row(children: [
-                          Expanded(
-                              child: Text('Obras',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .headlineMedium)),
-                          if (user?.role == UserRole.admin)
-                            IconButton(
-                                onPressed: () => context.push('/projects/new'),
-                                icon: const Icon(Icons.add_circle,
-                                    color: AppColors.primary, size: 29),
-                                tooltip: 'Nueva obra')
-                        ]),
-                        const SizedBox(height: 12),
-                        TextField(
-                            onChanged: (value) =>
-                                setState(() => _query = value),
-                            decoration: const InputDecoration(
-                                prefixIcon: Icon(Icons.search),
-                                hintText: 'Buscar por nombre o dirección')),
-                        const SizedBox(height: 12),
-                        SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(children: [
-                              _FilterChip(
-                                  'Todas · ${items.length}',
-                                  _filter == null,
-                                  () => setState(() => _filter = null)),
-                              ...ProjectStatus.values.map((s) => _FilterChip(
-                                  s.label,
-                                  _filter == s,
-                                  () => setState(() => _filter = s)))
-                            ])),
-                        const SizedBox(height: 4),
-                        if (shown.isEmpty)
-                          const _EmptyState(
-                              'No hay obras que coincidan con los filtros.')
-                        else
-                          ...shown
-                              .map((project) => _ProjectCard(project: project)),
-                      ]);
-                })));
+    return AppNavigationScaffold(
+        body: projects.when(
+            loading: () => const AppLoader(),
+            error: (e, _) => _ErrorBody(message: '$e'),
+            data: (items) {
+              final shown = items
+                  .where((p) =>
+                      (_filter == null || p.status == _filter) &&
+                      ('${p.name} ${p.address} ${p.projectNumber}'
+                          .toLowerCase()
+                          .contains(_query.toLowerCase())))
+                  .toList();
+              return ListView(
+                  padding: const EdgeInsets.fromLTRB(18, 22, 18, 20),
+                  children: [
+                    Row(children: [
+                      Expanded(
+                          child: Text('Obras',
+                              style:
+                                  Theme.of(context).textTheme.headlineMedium)),
+                      if (user?.role == UserRole.admin)
+                        IconButton(
+                            onPressed: () => context.push('/projects/new'),
+                            icon: const Icon(Icons.add_circle,
+                                color: AppColors.primary, size: 29),
+                            tooltip: 'Nueva obra')
+                    ]),
+                    const SizedBox(height: 12),
+                    TextField(
+                        onChanged: (value) => setState(() => _query = value),
+                        decoration: const InputDecoration(
+                            prefixIcon: Icon(Icons.search),
+                            hintText: 'Buscar por nombre o dirección')),
+                    const SizedBox(height: 12),
+                    SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(children: [
+                          _FilterChip(
+                              'Todas · ${items.length}',
+                              _filter == null,
+                              () => setState(() => _filter = null)),
+                          ...ProjectStatus.values.map((s) => _FilterChip(
+                              s.label,
+                              _filter == s,
+                              () => setState(() => _filter = s)))
+                        ])),
+                    const SizedBox(height: 4),
+                    if (shown.isEmpty)
+                      const _EmptyState(
+                          'No hay obras que coincidan con los filtros.')
+                    else
+                      ...shown.map((project) => _ProjectCard(project: project)),
+                  ]);
+            }));
   }
 }
 
@@ -423,6 +419,8 @@ class ProjectDetailPage extends ConsumerWidget {
             return const Scaffold(body: _EmptyState('La obra ya no existe.'));
           final editable =
               user != null && ProjectPolicy.canEditProject(user, item);
+          final canManageTeam =
+              user != null && ProjectPolicy.canManageProjectTeam(user, item);
           return Scaffold(
               appBar: AppBar(
                   leading: IconButton(
@@ -439,7 +437,7 @@ class ProjectDetailPage extends ConsumerWidget {
                       }),
                   title: Text(item.name),
                   actions: [
-                    if (editable)
+                    if (canManageTeam)
                       IconButton(
                           onPressed: () =>
                               context.push('/projects/$projectId/team'),
@@ -465,8 +463,6 @@ class _ProjectDetailBody extends ConsumerWidget {
     final members = ref.watch(projectMembersProvider(project.id));
     final user = ref.watch(currentUserProvider);
     final clientReadOnly = user?.role == UserRole.client;
-    final canManageStructure =
-        user != null && ProjectPolicy.canManageTasks(user, project);
     final canSeeAdministrativeProgress =
         user?.role == UserRole.admin || user?.role == UserRole.manager;
     // Un trabajador solo consulta las tareas que le fueron asignadas. Esto
@@ -553,7 +549,7 @@ class _ProjectDetailBody extends ConsumerWidget {
         Row(children: [
           Text('Objetivos', style: Theme.of(context).textTheme.titleMedium),
           const Spacer(),
-          if (canManageStructure)
+          if (user != null && ProjectPolicy.canCreateObjective(user))
             TextButton.icon(
                 onPressed: () =>
                     context.push('/projects/${project.id}/objectives/new'),
@@ -1130,9 +1126,12 @@ class _TaskFormPageState extends ConsumerState<TaskFormPage> {
     final project = ref.watch(projectProvider(widget.projectId)).valueOrNull;
     final members =
         ref.watch(projectMembersProvider(widget.projectId)).valueOrNull ?? [];
-    final workers =
-        ref.watch(activeUsersProvider(UserRole.worker)).valueOrNull ?? [];
     if (project == null) return const Scaffold(body: AppLoader());
+    final workers = ref
+            .watch(projectAssignableUsersProvider(
+                (projectId: project.id, role: UserRole.worker)))
+            .valueOrNull ??
+        [];
     final user = ref.watch(currentUserProvider);
     final allowed = user != null && ProjectPolicy.canManageTasks(user, project);
     if (!allowed)
@@ -1210,15 +1209,51 @@ class TaskDetailPage extends ConsumerWidget {
   final String projectId, taskId;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final project = ref.watch(projectProvider(projectId)).valueOrNull;
-    final task = ref.watch(taskProvider(taskId)).valueOrNull;
-    if (project == null || task == null)
-      return const Scaffold(body: AppLoader());
+    final taskState = ref.watch(taskProvider(taskId));
     final user = ref.watch(currentUserProvider);
-    final editable =
-        user != null && ProjectPolicy.canManageTasks(user, project);
-    final workers =
-        ref.watch(activeUsersProvider(UserRole.worker)).valueOrNull ?? [];
+    final isWorker = user?.role == UserRole.worker;
+    if (taskState.hasError) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Detalle de tarea')),
+        body: AppErrorState(
+          error: taskState.error!,
+          title: 'No fue posible abrir esta tarea.',
+          onRetry: () => ref.invalidate(taskProvider(taskId)),
+        ),
+      );
+    }
+    final task = taskState.valueOrNull;
+    if (task == null) {
+      return taskState.isLoading
+          ? const Scaffold(body: AppLoader())
+          : Scaffold(
+              appBar: AppBar(title: const Text('Detalle de tarea')),
+              body: const AppErrorState(
+                error: 'No tienes permiso para consultar esta tarea.',
+                title: 'Tarea no disponible.',
+              ),
+            );
+    }
+    final projectState =
+        isWorker ? null : ref.watch(projectProvider(projectId));
+    if (projectState?.hasError == true) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Detalle de tarea')),
+        body: AppErrorState(
+          error: projectState!.error!,
+          title: 'No fue posible abrir la obra de esta tarea.',
+          onRetry: () => ref.invalidate(projectProvider(projectId)),
+        ),
+      );
+    }
+    final project = projectState?.valueOrNull;
+    if (!isWorker && project == null) return const Scaffold(body: AppLoader());
+    final editable = !isWorker &&
+        user != null &&
+        ProjectPolicy.canManageTasks(user, project!);
+    final workers = isWorker
+        ? const <UserProfile>[]
+        : ref.watch(activeUsersProvider(UserRole.worker)).valueOrNull ?? [];
     final assignedNames = task.assignedUserIds
         .map((uid) =>
             workers
@@ -1227,10 +1262,10 @@ class TaskDetailPage extends ConsumerWidget {
                 ?.fullName ??
             'Trabajador no disponible')
         .toList();
-    final objective = task.objectiveId == null
+    final objective = isWorker || task.objectiveId == null
         ? null
         : ref.watch(projectObjectiveProvider(task.objectiveId!)).valueOrNull;
-    final activity = task.activityId == null
+    final activity = isWorker || task.activityId == null
         ? null
         : ref.watch(projectActivityProvider(task.activityId!)).valueOrNull;
     return Scaffold(
@@ -1249,12 +1284,17 @@ class TaskDetailPage extends ConsumerWidget {
                   children: [
                 Text(task.title, style: Theme.of(context).textTheme.titleLarge),
                 const SizedBox(height: 7),
-                Text(project.name,
+                Text(
+                    isWorker
+                        ? (task.projectName ?? 'Obra asignada')
+                        : project!.name,
                     style: const TextStyle(color: AppColors.muted)),
-                if (objective != null || activity != null) ...[
+                if (isWorker || objective != null || activity != null) ...[
                   const SizedBox(height: 4),
                   Text(
-                      '${objective?.title ?? 'Objetivo'} · ${activity?.title ?? 'Actividad'}',
+                      isWorker
+                          ? '${task.objectiveTitle ?? 'Objetivo'} · ${task.activityTitle ?? 'Actividad'}'
+                          : '${objective?.title ?? 'Objetivo'} · ${activity?.title ?? 'Actividad'}',
                       style: const TextStyle(
                           color: AppColors.muted, fontSize: 12)),
                 ],
@@ -1290,9 +1330,9 @@ class TaskDetailPage extends ConsumerWidget {
               ])),
           const _FormHeading('Responsables'),
           AppCard(child: Text(assignedNames.join(', '))),
-          if (task.activityId == null)
+          if (!isWorker && task.activityId == null)
             TaskObjectivesSection(
-                project: project, task: task, editable: editable),
+                project: project!, task: task, editable: editable),
           if (user?.role != UserRole.client)
             TaskHistorySection(taskId: task.id),
           if (user?.role != UserRole.client) TaskProgressHistory(task: task),
@@ -1338,12 +1378,12 @@ class TasksPage extends ConsumerWidget {
       return const _SupervisorTasksPage();
     }
     final tasks = ref.watch(myTasksProvider);
-    final projects =
-        ref.watch(projectsProvider).valueOrNull ?? const <Project>[];
+    final projects = user?.role == UserRole.worker
+        ? const <Project>[]
+        : ref.watch(projectsProvider).valueOrNull ?? const <Project>[];
     final projectsById = {for (final project in projects) project.id: project};
-    return Scaffold(
-      bottomNavigationBar: const JjpBottomNavigation(),
-      appBar: AppBar(title: const Text('Mis tareas')),
+    return AppNavigationScaffold(
+      title: 'Mis tareas',
       body: tasks.when(
         loading: () => const AppLoader(),
         error: (e, _) => _ErrorBody(message: '$e'),
@@ -1360,7 +1400,7 @@ class TasksPage extends ConsumerWidget {
                           contentPadding: EdgeInsets.zero,
                           title: Text(task.title),
                           subtitle: Text(
-                              'Obra ${project?.projectNumber ?? task.projectId} · ${project?.name ?? 'Obra asignada'}\n${task.status.label} · ${_date(task.dueDate)}'),
+                              'Obra ${task.projectNumber ?? project?.projectNumber ?? task.projectId} · ${task.projectName ?? project?.name ?? 'Obra asignada'}\n${task.status.label} · ${_date(task.dueDate)}'),
                           isThreeLine: true,
                           trailing: _Tag(task.priority.label)));
                 }).toList()),
@@ -1374,9 +1414,8 @@ class _SupervisorTasksPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final projects = ref.watch(projectsProvider);
-    return Scaffold(
-      bottomNavigationBar: const JjpBottomNavigation(),
-      appBar: AppBar(title: const Text('Tareas de mis obras')),
+    return AppNavigationScaffold(
+      title: 'Tareas de mis obras',
       body: projects.when(
         loading: () => const AppLoader(),
         error: (error, _) => _ErrorBody(message: '$error'),
@@ -1702,7 +1741,8 @@ class _ErrorBody extends StatelessWidget {
   Widget build(BuildContext context) => Center(
       child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text('No fue posible cargar la información.\n${AppErrorMapper.message(message)}',
+          child: Text(
+              'No fue posible cargar la información.\n${AppErrorMapper.message(message)}',
               textAlign: TextAlign.center)));
 }
 

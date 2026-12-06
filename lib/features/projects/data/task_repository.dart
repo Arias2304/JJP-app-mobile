@@ -20,6 +20,7 @@ abstract interface class TaskRepository {
   Stream<List<ProjectTask>> watchAssignedToActivity(
       String uid, String activityId, String projectId);
   Stream<ProjectTask?> watchById(String id);
+  Stream<ProjectTask?> watchWorkerTask(String uid, String taskId);
   Stream<List<ProjectTask>> watchAssignedTo(String uid);
   Stream<List<ProjectTask>> watchAssignedToProject(
       String uid, String projectId);
@@ -54,6 +55,8 @@ class FirestoreTaskRepository implements TaskRepository {
       NotificationService(FirestoreNotificationRepository(_firestore));
   CollectionReference<Map<String, dynamic>> get _tasks =>
       _firestore.collection('tasks');
+  CollectionReference<Map<String, dynamic>> get _workerTaskViews =>
+      _firestore.collection('worker_task_views');
   CollectionReference<Map<String, dynamic>> get _projects =>
       _firestore.collection('projects');
   CollectionReference<Map<String, dynamic>> get _activities =>
@@ -94,13 +97,17 @@ class FirestoreTaskRepository implements TaskRepository {
   }
 
   Future<void> _validateWorkers(
-      String projectId, List<String> workerIds) async {
+      String projectId, List<String> workerIds, UserProfile actor) async {
     final ids = workerIds.toSet().toList();
     if (ids.isEmpty || ids.length != workerIds.length) {
       throw ArgumentError('Selecciona al menos un trabajador sin duplicados.');
     }
+    // Gestor/Supervisor cannot read full `users` profiles; the server-kept
+    // `user_directory` holds the same role/isActive fields.
+    final profiles = _firestore.collection(
+        actor.role == UserRole.admin ? 'users' : 'user_directory');
     final docs = await Future.wait(ids.expand((uid) => [
-          _firestore.collection('users').doc(uid).get(),
+          profiles.doc(uid).get(),
           _firestore.collection('project_members').doc('${projectId}_$uid').get(),
         ]));
     for (var index = 0; index < docs.length; index += 2) {
@@ -149,8 +156,12 @@ class FirestoreTaskRepository implements TaskRepository {
       .snapshots()
       .map((d) => d.exists ? ProjectTask.fromFirestore(d) : null);
   @override
-  Stream<List<ProjectTask>> watchAssignedTo(String uid) => _tasks
-      .where('assignedUserIds', arrayContains: uid)
+  Stream<ProjectTask?> watchWorkerTask(String uid, String taskId) =>
+      _workerTaskViews.doc('${uid}_$taskId').snapshots().map(
+          (d) => d.exists ? ProjectTask.fromFirestore(d) : null);
+  @override
+  Stream<List<ProjectTask>> watchAssignedTo(String uid) => _workerTaskViews
+      .where('workerId', isEqualTo: uid)
       .orderBy('dueDate')
       .snapshots()
       .map((s) => s.docs.map(ProjectTask.fromFirestore).toList());
@@ -158,9 +169,9 @@ class FirestoreTaskRepository implements TaskRepository {
   @override
   Stream<List<ProjectTask>> watchAssignedToProject(
           String uid, String projectId) =>
-      _tasks
+      _workerTaskViews
           .where('projectId', isEqualTo: projectId)
-          .where('assignedUserIds', arrayContains: uid)
+          .where('workerId', isEqualTo: uid)
           .orderBy('dueDate')
           .snapshots()
           .map((s) => s.docs.map(ProjectTask.fromFirestore).toList());
@@ -189,7 +200,7 @@ class FirestoreTaskRepository implements TaskRepository {
     if (draft.assignedUserIds.any((id) => !projectWorkerIds.contains(id)))
       throw ArgumentError(
           'Solo puedes asignar trabajadores activos de la obra.');
-    await _validateWorkers(project.id, draft.assignedUserIds);
+    await _validateWorkers(project.id, draft.assignedUserIds, actor);
     final taskRef = _tasks.doc();
     await _firestore.runTransaction((transaction) async {
       final projectDoc = await transaction.get(_projects.doc(project.id));
@@ -369,7 +380,7 @@ class FirestoreTaskRepository implements TaskRepository {
     if (draft.weight != null && actor.role == UserRole.supervisor) {
       throw StateError('Un supervisor no puede configurar pesos.');
     }
-    await _validateWorkers(project.id, draft.assignedUserIds);
+    await _validateWorkers(project.id, draft.assignedUserIds, actor);
     if (task.activityId != null &&
         (task.objectiveId == null || task.activityId!.isEmpty)) {
       throw StateError('La tarea tiene una relación jerárquica inválida.');

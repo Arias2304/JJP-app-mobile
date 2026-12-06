@@ -18,9 +18,16 @@ service cloud.firestore {
     function projectObjective(objectiveId) { return get(/databases/$(database)/documents/project_objectives/$(objectiveId)); }
     function projectActivity(activityId) { return get(/databases/$(database)/documents/project_activities/$(activityId)); }
     function activityTemplate(templateId) { return get(/databases/$(database)/documents/activity_templates/$(templateId)); }
-    function canReadStructure(projectId) { return isAdmin() || isManager(projectId) || isSupervisor(projectId) || isWorker(projectId); }
+    function canReadStructure(projectId) { return isAdmin() || isManager(projectId) || isSupervisor(projectId); }
     function canConfigureInternal(projectId) { return isAdmin() || isManager(projectId); }
     function canManageStructure(projectId) { return canConfigureInternal(projectId) || isSupervisor(projectId); }
+    function supervisorOperationalFieldsUnchanged(before, after) {
+      return after.diff(before).affectedKeys().hasOnly([
+        'title', 'description', 'order', 'status', 'assignedUserIds',
+        'priority', 'dueDate', 'scheduledStart', 'scheduledEnd',
+        'completedAt', 'completedBy', 'updatedAt'
+      ]);
+    }
     function validInternalWeight(data) {
       return !('weight' in data) || (data.weight is number && data.weight > 0 && data.weight <= 100);
     }
@@ -168,12 +175,16 @@ service cloud.firestore {
       // Needed to resolve active supervisors, clients and workers during assignment.
       // A client only needs their own profile. This prevents the public client
       // experience from discovering workers, managers or supervisors.
-      allow read: if signedIn() && (!hasRole('client') || request.auth.uid == userId);
+      allow read: if signedIn() && (request.auth.uid == userId || isAdmin());
       allow update: if request.auth.uid == userId
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['fullName', 'phoneNumber', 'updatedAt'])
         && request.resource.data.uid == resource.data.uid
+        && request.resource.data.email == resource.data.email
         && request.resource.data.role == resource.data.role
         && request.resource.data.isActive == resource.data.isActive
-        && request.resource.data.createdAt == resource.data.createdAt;
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
       allow create, delete: if false;
 
       // FCM tokens are per local installation. A signed-in user can never
@@ -210,6 +221,24 @@ service cloud.firestore {
           && request.resource.data.lastSeenAt == request.time;
         allow delete: if false;
       }
+    }
+
+    // Server-maintained staff directory (uid, fullName, role, isActive only).
+    // Gestor/Supervisor need it to assign people without reading full
+    // profiles. Workers and clients never read it.
+    match /user_directory/{userId} {
+      allow read: if hasRole('admin') || hasRole('manager') || hasRole('supervisor');
+      allow write: if false;
+    }
+
+    // Administrative operations are server-only. These receipts and audit
+    // records can contain operational metadata and never need client access.
+    match /admin_user_operations/{operationId} {
+      allow read, write: if false;
+    }
+
+    match /admin_audit_events/{eventId} {
+      allow read, write: if false;
     }
 
     // A recipient can only read their own inbox and can only change the read
@@ -269,21 +298,14 @@ service cloud.firestore {
       // where('supervisorId', isEqualTo: request.auth.uid) es segura.
       allow read: if isAdmin()
         || (signedIn() && resource.data.managerId == request.auth.uid)
-        || (signedIn() && resource.data.supervisorId == request.auth.uid)
-        || isWorker(projectId);
+        || (signedIn() && resource.data.supervisorId == request.auth.uid);
       allow create: if isAdmin()
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.managerId is string
         && request.resource.data.supervisorId is string
         && request.resource.data.clientIds is list
         && request.resource.data.totalTasks >= 1;
-      allow update: if isAdmin()
-        || (isSupervisor(projectId)
-          // El supervisor conserva su asignación y no puede transferir la obra.
-          // No se depende de createdBy para permitir tareas en obras antiguas.
-          && request.resource.data.supervisorId == request.auth.uid
-          && request.resource.data.progressPercentage >= 0
-          && (request.resource.data.status != 'completed' || request.resource.data.progressPercentage == 100));
+      allow update: if isAdmin();
       allow delete: if isAdmin();
     }
 
@@ -291,9 +313,32 @@ service cloud.firestore {
       allow read: if isAdmin() || resource.data.userId == request.auth.uid
         || isManager(resource.data.projectId) || isSupervisor(resource.data.projectId);
       allow create: if isAdmin()
-        || (isSupervisor(request.resource.data.projectId) && request.resource.data.projectRole == 'worker');
-      allow update, delete: if isAdmin()
-        || (isSupervisor(resource.data.projectId) && resource.data.projectRole == 'worker');
+        || (isSupervisor(request.resource.data.projectId)
+          && request.resource.data.projectRole == 'worker'
+          && request.resource.data.isActive == true
+          && get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.role == 'worker'
+          && get(/databases/$(database)/documents/users/$(request.resource.data.userId)).data.isActive == true
+          && request.resource.data.assignedBy == request.auth.uid);
+      allow update: if isAdmin()
+        || (isSupervisor(resource.data.projectId)
+          && resource.data.projectRole == 'worker'
+          && request.resource.data.projectId == resource.data.projectId
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.projectRole == resource.data.projectRole
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['isActive', 'assignedAt', 'assignedBy'])
+          && request.resource.data.assignedBy == request.auth.uid);
+      allow delete: if isAdmin()
+        || (isSupervisor(resource.data.projectId)
+          && resource.data.projectRole == 'worker');
+    }
+
+    // Server-maintained directory with minimal assignment information. This
+    // prevents operational users from enumerating /users.
+    match /project_assignable_users/{entryId} {
+      allow read: if isAdmin() || isManager(resource.data.projectId)
+        || isSupervisor(resource.data.projectId);
+      allow write: if false;
     }
 
     // Safe public projection. It contains only client-facing project identity,
@@ -469,7 +514,10 @@ service cloud.firestore {
 
     match /project_objectives/{objectiveId} {
       allow read: if canReadStructure(resource.data.projectId);
-      allow create: if canManageStructure(request.resource.data.projectId)
+      // Only Admin defines a project's objectives. Gestor and Supervisor edit
+      // them (Supervisor without weights/percentages) but never create or
+      // delete them.
+      allow create: if isAdmin()
         && request.resource.data.projectId is string
         && request.resource.data.title is string
         && request.resource.data.title.size() > 0
@@ -484,8 +532,11 @@ service cloud.firestore {
         && request.resource.data.progressPercentage >= 0
         && request.resource.data.progressPercentage <= 100
         && validInternalWeight(request.resource.data)
-        && (canConfigureInternal(resource.data.projectId) || request.resource.data.weight == resource.data.weight);
-      allow delete: if canManageStructure(resource.data.projectId);
+        && (canConfigureInternal(resource.data.projectId) ||
+          (request.resource.data.weight == resource.data.weight
+            && request.resource.data.progressPercentage == resource.data.progressPercentage
+            && supervisorOperationalFieldsUnchanged(resource.data, request.resource.data)));
+      allow delete: if isAdmin();
     }
 
     match /project_activities/{activityId} {
@@ -507,16 +558,19 @@ service cloud.firestore {
         && validActivityHierarchy(request.resource.data)
         && request.resource.data.projectId == resource.data.projectId
         && request.resource.data.objectiveId == resource.data.objectiveId
-        && request.resource.data.createdBy == resource.data.createdBy;
+        && request.resource.data.createdBy == resource.data.createdBy
+        && (canConfigureInternal(resource.data.projectId) ||
+          (request.resource.data.weight == resource.data.weight
+            && request.resource.data.progressPercentage == resource.data.progressPercentage
+            && supervisorOperationalFieldsUnchanged(resource.data, request.resource.data)));
       allow delete: if canManageStructure(resource.data.projectId);
     }
 
     match /tasks/{taskId} {
-      allow read: if isAdmin() || isManager(resource.data.projectId) || isSupervisor(resource.data.projectId)
-        // Esta condición permite la consulta arrayContains de las tareas
-        // asignadas al trabajador. Las escrituras validan la membresía.
-        || (isWorker(resource.data.projectId)
-          && request.auth.uid in resource.data.assignedUserIds);
+      // Workers use worker_task_views. Firestore cannot redact the internal
+      // weight and aggregate progress fields from a task document.
+      allow read: if isAdmin() || isManager(resource.data.projectId)
+        || isSupervisor(resource.data.projectId);
       allow create: if canManageStructure(request.resource.data.projectId)
         && validTaskHierarchy(request.resource.data)
         && validTaskValues(request.resource.data)
@@ -544,8 +598,19 @@ service cloud.firestore {
         && (request.resource.data.status != 'completed'
           || ('activityId' in request.resource.data)
           || ('progressPercentage' in request.resource.data
-            && request.resource.data.progressPercentage == 100));
+            && request.resource.data.progressPercentage == 100))
+        && (canConfigureInternal(resource.data.projectId) ||
+          (request.resource.data.weight == resource.data.weight
+            && request.resource.data.progressPercentage == resource.data.progressPercentage
+            && supervisorOperationalFieldsUnchanged(resource.data, request.resource.data)));
       allow delete: if isAdmin();
+    }
+
+    // Minimal, server-maintained task projection. The internal task document
+    // includes weights and aggregate progress and must never be worker-readable.
+    match /worker_task_views/{viewId} {
+      allow read: if signedIn() && resource.data.workerId == request.auth.uid;
+      allow write: if false;
     }
 
     // Private administrative aggregate. Clients never receive this document,

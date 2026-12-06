@@ -3,6 +3,7 @@ service firebase.storage {
   match /b/{bucket}/o {
     function signedIn() { return request.auth != null; }
     function userData() { return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data; }
+    function isActiveUser() { return signedIn() && userData().isActive == true; }
     function hasRole(role) { return signedIn() && userData().isActive == true && userData().role == role; }
     function isAdmin() { return hasRole('admin'); }
     function membership(projectId) {
@@ -32,13 +33,13 @@ service firebase.storage {
     }
     function canReadOperationalEvidence(taskId) {
       let task = operationalTask(taskId);
-      return signedIn() && (isAdmin()
+      return isActiveUser() && (isAdmin()
         || task.assignedBy == request.auth.uid
         || task.assignedTo == request.auth.uid);
     }
     function canUploadOperationalEvidence(taskId) {
       let task = operationalTask(taskId);
-      return signedIn()
+      return isActiveUser()
         && task.assignedTo == request.auth.uid
         && task.status in ['pending', 'in_progress', 'rejected'];
     }

@@ -25,6 +25,8 @@ class FirestoreCalendarRepository implements CalendarRepository {
 
   CollectionReference<Map<String, dynamic>> get _projectTasks =>
       _firestore.collection('tasks');
+  CollectionReference<Map<String, dynamic>> get _workerTaskViews =>
+      _firestore.collection('worker_task_views');
   CollectionReference<Map<String, dynamic>> get _operationalTasks =>
       _firestore.collection('operational_tasks');
 
@@ -86,8 +88,10 @@ class FirestoreCalendarRepository implements CalendarRepository {
       case UserRole.admin:
         return [_projectTasks];
       case UserRole.worker:
+        // Do not query /tasks and filter locally: rules intentionally deny
+        // workers every internal task document, including their own.
         return [
-          _projectTasks.where('assignedUserIds', arrayContains: actor.uid)
+          _workerTaskViews.where('workerId', isEqualTo: actor.uid)
         ];
       case UserRole.manager:
       case UserRole.supervisor:
