@@ -38,7 +38,7 @@ class NotificationActionsController extends StateNotifier<AsyncValue<void>> {
       await action();
       state = const AsyncData(null);
     } catch (error, stackTrace) {
-      state = AsyncError(AppErrorMapper.map(error), stackTrace);
+      state = AsyncError(AppErrorMapper.map(error, stackTrace), stackTrace);
       rethrow;
     }
   }

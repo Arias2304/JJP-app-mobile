@@ -78,7 +78,7 @@ class ReportReviewActionController extends StateNotifier<AsyncValue<void>> {
       await action(actor);
       state = const AsyncData<void>(null);
     } catch (error, stack) {
-      state = AsyncError<void>(AppErrorMapper.map(error), stack);
+      state = AsyncError<void>(AppErrorMapper.map(error, stack), stack);
       rethrow;
     }
   }

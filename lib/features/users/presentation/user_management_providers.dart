@@ -23,7 +23,7 @@ class UserManagementController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData(null);
       return result;
     } catch (error, stack) {
-      state = AsyncError(AppErrorMapper.map(error), stack);
+      state = AsyncError(AppErrorMapper.map(error, stack), stack);
       return null;
     }
   }

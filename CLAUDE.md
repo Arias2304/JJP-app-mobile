@@ -96,7 +96,12 @@ firebase deploy --only firestore:rules,firestore:indexes,storage,functions
 - Never expose internal data to `client`: no reads of `projects`, `tasks`,
   reports, metrics, financials or internal evidence from client screens.
 - Errors shown to users go through `AppErrorMapper`; never interpolate an
-  exception (`'$error'`) into UI text. Use `AppErrorState` (with retry that
+  exception (`'$error'`) into UI text. Pass the stack when you have it
+  (`AppErrorMapper.map(error, stack)`): unexpected errors are forwarded to
+  `ErrorReporter` → Firebase Crashlytics (release builds only, tagged with UID
+  and role, never e-mail). Expected errors (network, wrong password,
+  validation `ArgumentError`, `AppException`) are filtered out in
+  `ErrorReporter.isExpected`. Use `AppErrorState` (with retry that
   invalidates the provider) and `AppEmptyState`.
 - Async actions disable their control while running (`PrimaryButton.loading`).
 - Role-based menu entries are defined only in `AppNavigationItem`
