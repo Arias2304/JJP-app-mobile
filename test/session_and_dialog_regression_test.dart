@@ -9,6 +9,8 @@ import 'package:jjp_ingenieria/features/auth/domain/access_state.dart';
 import 'package:jjp_ingenieria/features/auth/presentation/auth_providers.dart';
 import 'package:jjp_ingenieria/features/users/data/user_repository.dart';
 import 'package:jjp_ingenieria/features/users/domain/user_profile.dart';
+import 'package:jjp_ingenieria/core/services/firebase_bootstrap.dart';
+import 'package:jjp_ingenieria/shared/widgets/configuration_required_page.dart';
 import 'package:jjp_ingenieria/shared/widgets/text_input_dialog.dart';
 
 class _FakeUser implements User {
@@ -97,5 +99,18 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(result, 'Obra civil general');
     expect(find.byType(AlertDialog), findsNothing);
+  });
+
+  testWidgets('si Firebase no inicia se ve el código y se puede reintentar',
+      (tester) async {
+    FirebaseBootstrap.lastErrorCode = 'platform/channel-error';
+    addTearDown(() => FirebaseBootstrap.lastErrorCode = null);
+    var retries = 0;
+    await tester.pumpWidget(MaterialApp(
+        home: ConfigurationRequiredPage(onRetry: () async => retries++)));
+    expect(find.text('Código: platform/channel-error'), findsOneWidget);
+    await tester.tap(find.text('Reintentar'));
+    await tester.pump();
+    expect(retries, 1);
   });
 }

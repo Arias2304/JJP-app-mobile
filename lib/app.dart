@@ -13,7 +13,10 @@ import 'features/auth/presentation/auth_providers.dart';
 import 'shared/widgets/configuration_required_page.dart';
 
 class JjpApp extends ConsumerStatefulWidget {
-  const JjpApp({super.key});
+  const JjpApp({this.onRetryFirebase, super.key});
+
+  /// Vuelve a intentar iniciar Firebase (solo cuando falló al abrir).
+  final Future<void> Function()? onRetryFirebase;
 
   @override
   ConsumerState<JjpApp> createState() => _JjpAppState();
@@ -105,7 +108,7 @@ class _JjpAppState extends ConsumerState<JjpApp> {
       return MaterialApp(
         debugShowCheckedModeBanner: false,
         theme: AppTheme.theme,
-        home: const ConfigurationRequiredPage(),
+        home: ConfigurationRequiredPage(onRetry: widget.onRetryFirebase),
       );
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
