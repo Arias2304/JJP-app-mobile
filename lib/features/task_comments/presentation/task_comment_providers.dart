@@ -68,7 +68,7 @@ class TaskCommentActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(AppErrorMapper.map(error), stack);
+      state = AsyncError<void>(AppErrorMapper.map(error, stack), stack);
       return false;
     }
   }

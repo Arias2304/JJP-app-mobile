@@ -55,7 +55,7 @@ class OperationalTaskActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError(AppErrorMapper.map(error), stack);
+      state = AsyncError(AppErrorMapper.map(error, stack), stack);
       return false;
     }
   }

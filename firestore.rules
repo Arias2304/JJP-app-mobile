@@ -7,8 +7,12 @@ service cloud.firestore {
     function isAdmin() { return hasRole('admin'); }
     function member(projectId, userId) { return get(/databases/$(database)/documents/project_members/$(projectId + '_' + userId)); }
     function isProjectMember(projectId) { return signedIn() && member(projectId, request.auth.uid).data.isActive == true; }
-    function isSupervisor(projectId) { return hasRole('supervisor') && get(/databases/$(database)/documents/projects/$(projectId)).data.supervisorId == request.auth.uid; }
-    function isManager(projectId) { return hasRole('manager') && get(/databases/$(database)/documents/projects/$(projectId)).data.managerId == request.auth.uid; }
+    function projectData(projectId) { return get(/databases/$(database)/documents/projects/$(projectId)).data; }
+    // Borrado lógico: una obra eliminada por Admin se conserva, pero Gestor y
+    // Supervisor pierden todo acceso a ella y a su estructura.
+    function notDeleted(data) { return data.get('isDeleted', false) != true; }
+    function isSupervisor(projectId) { return hasRole('supervisor') && projectData(projectId).supervisorId == request.auth.uid && notDeleted(projectData(projectId)); }
+    function isManager(projectId) { return hasRole('manager') && projectData(projectId).managerId == request.auth.uid && notDeleted(projectData(projectId)); }
     function isWorker(projectId) { return isProjectMember(projectId) && member(projectId, request.auth.uid).data.projectRole == 'worker'; }
     function isClient(projectId) { return isProjectMember(projectId) && member(projectId, request.auth.uid).data.projectRole == 'client'; }
     function task(taskId) { return get(/databases/$(database)/documents/tasks/$(taskId)); }
@@ -82,7 +86,9 @@ service cloud.firestore {
     function validTaskContent(data) {
       return data.title is string && data.title.size() > 0
         && data.description is string && data.description.size() > 0
-        && data.assignedUserIds is list && data.assignedUserIds.size() > 0
+        // Puede estar vacía: la tarea inicial de una obra nueva se crea antes
+        // de asignar trabajadores.
+        && data.assignedUserIds is list
         && data.priority in ['high', 'medium', 'low']
         && data.status in ['pending', 'in_progress', 'completed', 'cancelled']
         && validTaskSchedule(data);
@@ -296,17 +302,28 @@ service cloud.firestore {
     match /projects/{projectId} {
       // La condición directa permite que Firestore demuestre que una consulta
       // where('supervisorId', isEqualTo: request.auth.uid) es segura.
-      allow read: if isAdmin()
+      // `list` mantiene la condición directa para que Firestore acepte las
+      // consultas por managerId/supervisorId; la app filtra las eliminadas.
+      // `get` niega una obra eliminada a quien no es Admin.
+      allow list: if isAdmin()
         || (signedIn() && resource.data.managerId == request.auth.uid)
         || (signedIn() && resource.data.supervisorId == request.auth.uid);
+      allow get: if isAdmin()
+        || (signedIn() && notDeleted(resource.data)
+          && (resource.data.managerId == request.auth.uid
+            || resource.data.supervisorId == request.auth.uid));
       allow create: if isAdmin()
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.managerId is string
         && request.resource.data.supervisorId is string
         && request.resource.data.clientIds is list
         && request.resource.data.totalTasks >= 1;
-      allow update: if isAdmin();
-      allow delete: if isAdmin();
+      // Eliminar una obra es un borrado lógico (isDeleted, deletedAt,
+      // deletedBy) que solo hace Admin. El borrado físico queda bloqueado
+      // para no dejar huérfanos tareas, reportes, fotos ni finanzas.
+      allow update: if isAdmin()
+        && (!('isDeleted' in request.resource.data) || request.resource.data.isDeleted is bool);
+      allow delete: if false;
     }
 
     match /project_members/{membershipId} {
@@ -344,13 +361,15 @@ service cloud.firestore {
     // Safe public projection. It contains only client-facing project identity,
     // place and dates; membership remains exclusively in project_members.
     match /client_projects/{projectId} {
-      allow read: if isAdmin() || isManager(projectId) || isClient(projectId);
+      allow read: if isAdmin() || isManager(projectId)
+        || (isClient(projectId) && notDeleted(resource.data));
       allow create, update: if isAdmin()
         && request.resource.data.projectId == projectId
         && request.resource.data.keys().hasOnly([
           'projectId', 'projectNumber', 'name', 'complexName', 'address',
-          'city', 'startDate', 'estimatedEndDate', 'status'
+          'city', 'startDate', 'estimatedEndDate', 'status', 'isDeleted'
         ])
+        && (!('isDeleted' in request.resource.data) || request.resource.data.isDeleted is bool)
         && request.resource.data.projectNumber is string
         && request.resource.data.name is string
         && request.resource.data.complexName is string

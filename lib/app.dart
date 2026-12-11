@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/router/app_router.dart';
+import 'core/services/crash_reporting.dart';
+import 'features/auth/domain/access_state.dart';
 import 'core/services/firebase_bootstrap.dart';
 import 'core/services/notification_navigation_service.dart';
 import 'core/services/push_notification_service.dart';
@@ -20,6 +22,7 @@ class JjpApp extends ConsumerStatefulWidget {
 class _JjpAppState extends ConsumerState<JjpApp> {
   final _messengerKey = GlobalKey<ScaffoldMessengerState>();
   ProviderSubscription<AsyncValue<User?>>? _authSubscription;
+  ProviderSubscription<AsyncValue<AccessState>>? _accessSubscription;
   bool _pushStarted = false;
 
   @override
@@ -30,6 +33,17 @@ class _JjpAppState extends ConsumerState<JjpApp> {
   void _startPushWhenFirebaseIsReady() {
     if (_pushStarted) return;
     _pushStarted = true;
+    // Tag crash reports with UID + role (never e-mail) for the active session.
+    _accessSubscription = ref.listenManual<AsyncValue<AccessState>>(
+      accessStateProvider,
+      (_, next) {
+        final access = next.valueOrNull;
+        if (access == null || access.status == AccessStatus.loading) return;
+        CrashReporting.setUser(
+            access.status == AccessStatus.valid ? access.user : null);
+      },
+      fireImmediately: true,
+    );
     _authSubscription = ref.listenManual<AsyncValue<User?>>(
       authStateProvider,
       (_, next) {
@@ -80,6 +94,7 @@ class _JjpAppState extends ConsumerState<JjpApp> {
   @override
   void dispose() {
     _authSubscription?.close();
+    _accessSubscription?.close();
     super.dispose();
   }
 

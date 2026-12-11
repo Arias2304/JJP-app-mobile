@@ -30,6 +30,13 @@ final projectsProvider = StreamProvider.autoDispose<List<Project>>((ref) {
       ? Stream.value(const [])
       : ref.watch(projectRepositoryProvider).watchForUser(user);
 });
+/// Obras eliminadas (borrado lógico). Vacío para cualquier rol que no sea Admin.
+final deletedProjectsProvider = StreamProvider.autoDispose<List<Project>>((ref) {
+  final user = ref.watch(currentUserProvider);
+  return user == null
+      ? Stream.value(const [])
+      : ref.watch(projectRepositoryProvider).watchDeleted(user);
+});
 final projectProvider = StreamProvider.autoDispose.family<Project?, String>(
     (ref, id) => ref.watch(projectRepositoryProvider).watchById(id));
 /// Never combine this provider with the general project provider: supervisors,
@@ -179,7 +186,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return id;
     } catch (error, stack) {
-      state = AsyncError<void>(AppErrorMapper.map(error), stack);
+      state = AsyncError<void>(AppErrorMapper.map(error, stack), stack);
       return null;
     }
   }
@@ -195,7 +202,27 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(AppErrorMapper.map(error), stack);
+      state = AsyncError<void>(AppErrorMapper.map(error, stack), stack);
+      return false;
+    }
+  }
+
+  Future<bool> softDelete(Project project) => _setDeleted(project, true);
+  Future<bool> restore(Project project) => _setDeleted(project, false);
+
+  Future<bool> _setDeleted(Project project, bool deleted) async {
+    final actor = ref.read(currentUserProvider);
+    if (actor == null) return false;
+    state = const AsyncLoading<void>();
+    try {
+      final repository = ref.read(projectRepositoryProvider);
+      deleted
+          ? await repository.softDelete(project, actor)
+          : await repository.restore(project, actor);
+      state = const AsyncData<void>(null);
+      return true;
+    } catch (error, stack) {
+      state = AsyncError<void>(AppErrorMapper.map(error, stack), stack);
       return false;
     }
   }
@@ -216,7 +243,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(AppErrorMapper.map(error), stack);
+      state = AsyncError<void>(AppErrorMapper.map(error, stack), stack);
       return false;
     }
   }
@@ -235,7 +262,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(AppErrorMapper.map(error), stack);
+      state = AsyncError<void>(AppErrorMapper.map(error, stack), stack);
       return false;
     }
   }
@@ -252,7 +279,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(AppErrorMapper.map(error), stack);
+      state = AsyncError<void>(AppErrorMapper.map(error, stack), stack);
       return false;
     }
   }
@@ -268,7 +295,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(AppErrorMapper.map(error), stack);
+      state = AsyncError<void>(AppErrorMapper.map(error, stack), stack);
       return false;
     }
   }
@@ -284,7 +311,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(AppErrorMapper.map(error), stack);
+      state = AsyncError<void>(AppErrorMapper.map(error, stack), stack);
       return false;
     }
   }
@@ -303,7 +330,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(AppErrorMapper.map(error), stack);
+      state = AsyncError<void>(AppErrorMapper.map(error, stack), stack);
       return false;
     }
   }
@@ -319,7 +346,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(AppErrorMapper.map(error), stack);
+      state = AsyncError<void>(AppErrorMapper.map(error, stack), stack);
       return false;
     }
   }
@@ -339,7 +366,7 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(AppErrorMapper.map(error), stack);
+      state = AsyncError<void>(AppErrorMapper.map(error, stack), stack);
       return false;
     }
   }
@@ -368,7 +395,7 @@ class ProjectFinancialsActionController extends StateNotifier<AsyncValue<void>> 
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(AppErrorMapper.map(error), stack);
+      state = AsyncError<void>(AppErrorMapper.map(error, stack), stack);
       return false;
     }
   }
@@ -396,7 +423,7 @@ class ActivityTemplateActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(AppErrorMapper.map(error), stack);
+      state = AsyncError<void>(AppErrorMapper.map(error, stack), stack);
       return false;
     }
   }
@@ -428,7 +455,7 @@ class TaskObjectiveActionController extends StateNotifier<AsyncValue<void>> {
       state = const AsyncData<void>(null);
       return true;
     } catch (error, stack) {
-      state = AsyncError<void>(AppErrorMapper.map(error), stack);
+      state = AsyncError<void>(AppErrorMapper.map(error, stack), stack);
       return false;
     }
   }

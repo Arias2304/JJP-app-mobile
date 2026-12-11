@@ -43,6 +43,9 @@ class Project {
     this.coverPhotoUrl,
     this.createdAt,
     this.updatedAt,
+    this.isDeleted = false,
+    this.deletedAt,
+    this.deletedBy,
   });
 
   final String id,
@@ -63,6 +66,11 @@ class Project {
   final int totalTasks, completedTasks, progressPercentage;
   final num internalProgressPercentage;
   final Timestamp? createdAt, updatedAt;
+
+  /// Borrado lógico: la obra se oculta en la app pero sus datos se conservan.
+  final bool isDeleted;
+  final Timestamp? deletedAt;
+  final String? deletedBy;
 
   factory Project.fromFirestore(DocumentSnapshot<Map<String, dynamic>> doc) {
     final data = doc.data()!;
@@ -91,6 +99,9 @@ class Project {
       createdBy: data['createdBy'] as String? ?? '',
       createdAt: data['createdAt'] as Timestamp?,
       updatedAt: data['updatedAt'] as Timestamp?,
+      isDeleted: data['isDeleted'] as bool? ?? false,
+      deletedAt: data['deletedAt'] as Timestamp?,
+      deletedBy: data['deletedBy'] as String?,
     );
   }
 

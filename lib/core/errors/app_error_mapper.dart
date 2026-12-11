@@ -1,22 +1,14 @@
-import 'package:cloud_functions/cloud_functions.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-
 import 'app_exception.dart';
+import 'error_reporter.dart';
 
 /// Translates infrastructure exceptions into messages that can safely be shown
 /// to a user. Keep backend error details in logs, never in the interface.
+/// Unexpected errors are also sent to [ErrorReporter] (Crashlytics in release).
 abstract final class AppErrorMapper {
-  static AppException map(Object error) {
+  static AppException map(Object error, [StackTrace? stack]) {
     if (error is AppException) return error;
-
-    final code = switch (error) {
-      FirebaseAuthException value => value.code,
-      FirebaseFunctionsException value => value.code,
-      FirebaseException value => value.code,
-      _ => '',
-    }.toLowerCase();
-
-    return AppException(_messageForCode(code));
+    ErrorReporter.report(error, stack);
+    return AppException(_messageForCode(ErrorReporter.codeOf(error)));
   }
 
   static String message(Object error) => map(error).message;
