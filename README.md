@@ -786,3 +786,55 @@ Validación manual:
 2. Gestionar equipo: asignar supervisor, cliente y trabajadores después.
 3. Eliminar la obra: ya no aparece para Gestor, Supervisor, Trabajador ni
    Cliente; Admin la ve en **Eliminadas** y la restaura.
+
+## Importar cotización desde Excel (diciembre 2026)
+
+En el detalle de una obra existente, Admin ve la tarjeta **Cotización →
+Cargar cotización (Excel)**. Lee el archivo del cotizador (`COTIZADOR JJP
+2026 ... .xlsx`) directamente en el celular:
+
+- Solo `.xlsx`. Se usan los valores que Excel ya calculó (las cantidades son
+  fórmulas), por eso el archivo debe guardarse desde Excel.
+- Se ofrecen las hojas **visibles** que tengan la tabla `ITEM / DESCRIPCION /
+  CANT` (ESSENTIAL, PREMIUM...). Si hay varias, la app pregunta **qué plan se
+  contrató**. Las hojas ocultas (BASE, MANO DE OBRA...) se ignoran.
+- **Capítulo → objetivo**, **ítem → actividad**. Las tareas se crean después
+  a mano.
+- Ítems con cantidad 0 o vacía (opciones no contratadas) llegan desmarcados;
+  los que tienen observación (p. ej. `OBSEQUIO`) se incluyen. En la vista
+  previa se pueden marcar/desmarcar ítems y corregir nombres.
+- Pesos internos sugeridos: proporcionales al valor (objetivos por subtotal
+  del capítulo, actividades por valor del ítem), con dos decimales y suma
+  100. Un ítem de valor 0 recibe 1 %. El Gestor puede ajustarlos.
+- Las actividades solo llevan la cantidad cotizada en su descripción, nunca
+  valores en pesos (el Supervisor las lee).
+- Los valores (cantidad, unidad, valor unitario, valor, subtotal, AIU, IVA,
+  total) y los datos de referencia (cliente cotizado, conjunto, m², plan,
+  plazo en días hábiles) quedan en `project_quotes/{projectId}`, legible solo
+  por Admin y el Gestor de la obra. Se importa **una sola vez** por obra y no
+  se edita.
+- La tarjeta **Cotización** muestra la referencia, los capítulos con sus
+  ítems y valores, el pie de la cotización y la fecha en que se cumplen los
+  días hábiles cotizados desde el inicio de la obra.
+
+Código: `lib/features/quotes/` (`XlsxReader`, `QuoteParser`, `QuoteWeights`,
+`ProjectQuoteRepository`, `ProjectQuoteImportPage`). El archivo se elige con
+el selector de documentos de Android (canal `co.jjpingenieria.app/documents`
+en `MainActivity.kt`, sin permisos de almacenamiento). No se usa
+`file_picker`: la 11+ no compila con AGP 9 y `android.builtInKotlin=false`,
+y la 10 falla por el jvmTarget de Kotlin 2.4.
+
+Despliegue (lo ejecuta el usuario):
+
+```bash
+firebase deploy --only firestore:rules
+```
+
+Validación manual:
+
+1. Admin abre una obra → **Cargar cotización (Excel)** → elige el cotizador.
+2. Elige el plan (p. ej. PREMIUM: 26 ítems, total $31.800.000), revisa la
+   vista previa e importa.
+3. La obra muestra 4 objetivos nuevos con sus actividades y pesos; la
+   tarjeta Cotización muestra valores y referencia.
+4. Con el Gestor de la obra se ve la tarjeta; con el Supervisor no.

@@ -30,6 +30,7 @@ import '../domain/project_objective.dart';
 import '../domain/project_activity.dart';
 import 'project_providers.dart';
 import 'project_financials_page.dart';
+import '../../quotes/presentation/project_quote_pages.dart';
 import 'task_objectives_widgets.dart';
 
 class ProjectsPage extends ConsumerStatefulWidget {
@@ -645,6 +646,7 @@ class _ProjectDetailBody extends ConsumerWidget {
                         .toList()))),
       if (canSeeAdministrativeProgress)
         ProjectFinancialsSummaryCard(projectId: project.id),
+      if (canSeeAdministrativeProgress) ProjectQuoteSection(project: project),
       if (user?.role == UserRole.admin || user?.role == UserRole.manager)
         ClientStatusPublicationCard(project: project),
       if (user?.role == UserRole.admin || user?.role == UserRole.manager)

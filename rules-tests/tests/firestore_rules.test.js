@@ -9,7 +9,7 @@ import {
 } from "@firebase/rules-unit-testing";
 import {
   collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp,
-  setDoc, Timestamp, updateDoc, where,
+  setDoc, Timestamp, updateDoc, where, writeBatch,
 } from "firebase/firestore";
 
 const PROJECT = "p1";
@@ -234,5 +234,56 @@ describe("borrado lógico de obras", () => {
     await assertSucceeds(getDoc(doc(db("client"), "client_projects", PROJECT)));
     await softDelete();
     await assertFails(getDoc(doc(db("client"), "client_projects", PROJECT)));
+  });
+});
+
+describe("project_quotes: cotización importada", () => {
+  function quote(importedBy) {
+    return {
+      projectId: PROJECT, sheetName: "PREMIUM", fileName: "c.xlsx", planLabel: "PREMIUM",
+      clientName: "C", projectName: "P", areaM2: 33, bedrooms: 1, bathrooms: 1,
+      laundryArea: "SI", executionBusinessDays: 55, quotedSubtotal: 100,
+      charges: [{label: "A (10%)", amount: 10}], quotedTotal: 110, notes: "",
+      chapters: [{title: "Obra civil", subtotal: 100, objectiveId: "o1", items: []}],
+      importedBy, importedAt: serverTimestamp(),
+    };
+  }
+  test("Admin la crea una vez y no se edita", async () => {
+    await assertSucceeds(setDoc(doc(db("admin"), "project_quotes", PROJECT), quote("admin")));
+    await assertFails(setDoc(doc(db("admin"), "project_quotes", PROJECT), quote("admin")));
+    await assertFails(deleteDoc(doc(db("admin"), "project_quotes", PROJECT)));
+  });
+  test("Gestor la lee; Supervisor, Trabajador y Cliente no", async () => {
+    await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), "project_quotes", PROJECT), {projectId: PROJECT}));
+    await assertSucceeds(getDoc(doc(db("manager"), "project_quotes", PROJECT)));
+    await assertFails(getDoc(doc(db("supervisor"), "project_quotes", PROJECT)));
+    await assertFails(getDoc(doc(db("worker"), "project_quotes", PROJECT)));
+    await assertFails(getDoc(doc(db("client"), "project_quotes", PROJECT)));
+  });
+  test("Gestor no la crea", async () => {
+    await assertFails(setDoc(doc(db("manager"), "project_quotes", PROJECT), quote("manager")));
+  });
+  test("importación completa en un batch: 4 objetivos, 47 actividades y la cotización", async () => {
+    const store = db("admin");
+    const batch = writeBatch(store);
+    for (let c = 0; c < 4; c++) {
+      const objectiveId = `qo${c}`;
+      batch.set(doc(store, "project_objectives", objectiveId), {
+        projectId: PROJECT, title: `Capítulo ${c}`, description: "", order: c + 2,
+        status: "pending", progressPercentage: 0, weight: 25, createdBy: "admin",
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      });
+      const count = c === 0 ? 20 : 9;
+      for (let i = 0; i < count; i++) {
+        batch.set(doc(store, "project_activities", `qa${c}_${i}`), {
+          projectId: PROJECT, objectiveId, title: `Ítem ${i}`, description: "Cantidad cotizada: 1 und",
+          order: i + 1, status: "pending", progressPercentage: 0, weight: 100 / count,
+          templateId: null, isActive: true, createdBy: "admin",
+          createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    batch.set(doc(store, "project_quotes", PROJECT), quote("admin"));
+    await assertSucceeds(batch.commit());
   });
 });

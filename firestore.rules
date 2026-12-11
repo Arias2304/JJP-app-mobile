@@ -643,6 +643,30 @@ service cloud.firestore {
     // Financial data is not embedded in projects because clients and
     // operational roles may read a project. The document ID is the project ID
     // to enforce the one-to-one relationship without a query.
+    // Cotización importada desde el Excel (capítulos, ítems, valores y datos
+    // de referencia). Contiene dinero: solo Admin y el Gestor de la obra la
+    // leen. Se crea una sola vez, junto con los objetivos y actividades, y no
+    // se edita: es la referencia de lo cotizado.
+    match /project_quotes/{projectId} {
+      allow read: if isAdmin() || isManager(projectId);
+      allow create: if isAdmin()
+        && exists(/databases/$(database)/documents/projects/$(projectId))
+        && notDeleted(projectData(projectId))
+        && request.resource.data.keys().hasOnly([
+          'projectId', 'sheetName', 'fileName', 'planLabel', 'clientName',
+          'projectName', 'areaM2', 'bedrooms', 'bathrooms', 'laundryArea',
+          'executionBusinessDays', 'quotedSubtotal', 'charges', 'quotedTotal',
+          'notes', 'chapters', 'importedBy', 'importedAt'
+        ])
+        && request.resource.data.projectId == projectId
+        && request.resource.data.chapters is list
+        && request.resource.data.chapters.size() > 0
+        && request.resource.data.charges is list
+        && request.resource.data.importedBy == request.auth.uid
+        && request.resource.data.importedAt == request.time;
+      allow update, delete: if false;
+    }
+
     match /project_financials/{projectId} {
       allow read: if isAdmin() || isManager(projectId);
       allow create: if (isAdmin() || isManager(projectId))

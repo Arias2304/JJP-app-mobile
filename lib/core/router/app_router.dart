@@ -18,6 +18,7 @@ import '../../features/progress_reports/presentation/progress_report_page.dart';
 import '../../features/progress_reports/presentation/progress_report_review_page.dart';
 import '../../features/projects/presentation/project_pages.dart';
 import '../../features/projects/presentation/project_financials_page.dart';
+import '../../features/quotes/presentation/project_quote_pages.dart';
 import '../../features/projects/presentation/activity_templates_page.dart';
 import '../../features/projects/presentation/project_team_page.dart';
 import '../../features/projects/presentation/task_edit_page.dart';
@@ -133,6 +134,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (_, state) => AccessGuard(
             allowedRoles: const [UserRole.admin, UserRole.manager],
             child: ProjectFinancialsPage(
+                projectId: state.pathParameters['projectId']!)),
+      ),
+      GoRoute(
+        path: '/projects/:projectId/quote-import',
+        builder: (_, state) => AccessGuard(
+            requiredRole: UserRole.admin,
+            child: ProjectQuoteImportPage(
                 projectId: state.pathParameters['projectId']!)),
       ),
       GoRoute(
