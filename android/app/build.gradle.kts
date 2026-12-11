@@ -82,6 +82,13 @@ android {
         release {
             // QA releases never fall back to Android's public debug key.
             signingConfig = signingConfigs.getByName("qaRelease")
+            // Sin R8: con la optimización activa, el componente nativo de
+            // Crashlytics no se registraba y Firebase no arrancaba
+            // ("FirebaseCrashlytics component is not present"). Las builds
+            // debug (sin R8) funcionaban. Reactivar solo probando en un
+            // celular real con reglas de ProGuard para Firebase.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }
