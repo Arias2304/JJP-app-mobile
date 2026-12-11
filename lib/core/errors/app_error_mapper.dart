@@ -7,11 +7,32 @@ import 'error_reporter.dart';
 abstract final class AppErrorMapper {
   static AppException map(Object error, [StackTrace? stack]) {
     if (error is AppException) return error;
+    final ruleMessage = _businessRuleMessage(error);
+    if (ruleMessage != null) return AppException(ruleMessage);
     ErrorReporter.report(error, stack);
     return AppException(_messageForCode(ErrorReporter.codeOf(error)));
   }
 
   static String message(Object error) => map(error).message;
+
+  /// Los repositorios rechazan una operación con `StateError`/`ArgumentError`
+  /// y un mensaje en español para el usuario ("Ya existe una obra con este
+  /// número."). Esos mensajes se muestran tal cual. Se reconocen porque son
+  /// oraciones terminadas en punto; los errores internos de Dart ("No
+  /// element", "Bad state...") no lo son y siguen saliendo como mensaje
+  /// genérico y reportándose.
+  static String? _businessRuleMessage(Object error) {
+    final Object? message = switch (error) {
+      StateError value => value.message,
+      ArgumentError value => value.message,
+      _ => null,
+    };
+    if (message is! String) return null;
+    final text = message.trim();
+    return text.length > 3 && text.length <= 200 && text.endsWith('.')
+        ? text
+        : null;
+  }
 
   static String _messageForCode(String code) => switch (code) {
         'permission-denied' || 'permission_denied' || 'unauthenticated' || 'unauthorized' =>

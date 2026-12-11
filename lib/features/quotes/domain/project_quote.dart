@@ -148,6 +148,11 @@ class ProjectQuote {
   num get includedSubtotal =>
       chapters.fold<num>(0, (total, chapter) => total + chapter.subtotal);
 
+  /// Lo que paga el cliente: el total del Excel (con cargos como AIU o IVA)
+  /// o, si no lo trae, la suma de los ítems seleccionados. Se guarda como
+  /// presupuesto del cliente en project_financials.
+  num get clientBudgetAmount => (quotedTotal ?? includedSubtotal).round();
+
   ProjectQuote copyWith({List<QuoteChapter>? chapters, String? fileName}) =>
       ProjectQuote(
         sheetName: sheetName,

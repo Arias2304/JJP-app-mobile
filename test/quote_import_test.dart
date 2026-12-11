@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jjp_ingenieria/features/quotes/data/xlsx_reader.dart';
+import 'package:jjp_ingenieria/features/quotes/domain/project_quote.dart';
 import 'package:jjp_ingenieria/features/quotes/domain/quote_parser.dart';
 import 'package:jjp_ingenieria/features/quotes/domain/quote_weights.dart';
 
@@ -192,6 +193,29 @@ void main() {
       expect(sum(weights), 100);
       expect(weights.every((w) => w > 33 && w < 34), isTrue);
       expect(QuoteWeights.distribute([5]), [100]);
+    });
+  });
+
+  group('Presupuesto del cliente desde la cotización', () {
+    const chapter = QuoteChapter(title: 'OBRA CIVIL', items: [
+      QuoteItem(description: 'Muro', quantity: 2, unit: 'm2', unitPrice: 1000),
+      QuoteItem(
+          description: 'No contratado',
+          quantity: 0,
+          unit: 'un',
+          unitPrice: 5000,
+          included: false),
+    ]);
+
+    test('usa el total del Excel (con AIU/IVA) cuando existe', () {
+      const quote = ProjectQuote(
+          sheetName: 'PREMIUM', chapters: [chapter], quotedTotal: 2500.4);
+      expect(quote.clientBudgetAmount, 2500);
+    });
+
+    test('sin total en el Excel usa la suma de los ítems seleccionados', () {
+      const quote = ProjectQuote(sheetName: 'PREMIUM', chapters: [chapter]);
+      expect(quote.clientBudgetAmount, 2000);
     });
   });
 }

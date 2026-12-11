@@ -36,6 +36,8 @@ class FirestoreProjectQuoteRepository implements ProjectQuoteRepository {
       _firestore.collection('project_objectives');
   CollectionReference<Map<String, dynamic>> get _activities =>
       _firestore.collection('project_activities');
+  CollectionReference<Map<String, dynamic>> get _financials =>
+      _firestore.collection('project_financials');
   ProjectTimelineRepository get _timeline =>
       FirestoreProjectTimelineRepository(_firestore);
 
@@ -62,12 +64,14 @@ class FirestoreProjectQuoteRepository implements ProjectQuoteRepository {
         chapters.any((c) => c.includedItems.any((i) => i.description.trim().isEmpty)))
       throw ArgumentError('Los capítulos e ítems deben tener nombre.');
     final itemCount = quote.includedItemCount;
-    // Un batch admite 500 escrituras: objetivos + actividades + cotización.
+    // Un batch admite 500 escrituras: objetivos + actividades + cotización +
+    // finanzas.
     if (chapters.length + itemCount + 1 > 450)
       throw ArgumentError('La cotización tiene demasiados ítems para importarla de una vez.');
     final existing = await _quotes.doc(project.id).get();
     if (existing.exists)
       throw StateError('Esta obra ya tiene una cotización importada.');
+    final financials = await _financials.doc(project.id).get();
 
     final batch = _firestore.batch();
     final objectiveWeights =
@@ -125,6 +129,27 @@ class FirestoreProjectQuoteRepository implements ProjectQuoteRepository {
       'importedBy': actor.uid,
       'importedAt': FieldValue.serverTimestamp(),
     });
+    // La cotización es la del cliente: su total queda como presupuesto del
+    // cliente en la información financiera (el interno no se toca).
+    final clientBudget = quote.clientBudgetAmount;
+    if (financials.exists) {
+      batch.update(_financials.doc(project.id), {
+        'clientBudgetAmount': clientBudget,
+        'updatedBy': actor.uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    } else {
+      batch.set(_financials.doc(project.id), {
+        'projectId': project.id,
+        'internalBudgetAmount': null,
+        'clientBudgetAmount': clientBudget,
+        'currency': 'COP',
+        'createdBy': actor.uid,
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedBy': actor.uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    }
     await batch.commit();
     await _timeline.recordEvent(
         ProjectTimelineEventDraft(

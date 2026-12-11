@@ -159,6 +159,32 @@ void main() {
                 ]);
     test('obra sin tarea falla',
         () => expect(draft(tasks: const []).validate(), isNotNull));
+    test('obra con cotización no exige estructura inicial', () {
+      ProjectDraft fromQuote({ProjectObjectiveDraft? objective}) => ProjectDraft(
+          projectNumber: '002',
+          name: 'Obra',
+          complexName: 'Conjunto',
+          address: 'Calle 1',
+          city: 'Bogotá',
+          startDate: DateTime(2026, 1, 2),
+          estimatedEndDate: DateTime(2026, 2),
+          managerId: 'manager',
+          initialTasks: const [],
+          initialObjective: objective,
+          structureFromQuote: true);
+      expect(fromQuote().validate(), isNull);
+      // No mezcla: con cotización no se crea además una estructura manual.
+      expect(
+          fromQuote(objective: const ProjectObjectiveDraft(title: 'Cocina'))
+              .validate(),
+          isNotNull);
+    });
+    test('solo Admin elimina objetivos', () {
+      expect(ProjectPolicy.canDeleteObjective(user('a', UserRole.admin)), isTrue);
+      for (final role in [UserRole.manager, UserRole.supervisor, UserRole.worker]) {
+        expect(ProjectPolicy.canDeleteObjective(user('u', role)), isFalse);
+      }
+    });
     test('obra con tarea válida funciona',
         () => expect(draft().validate(), isNull));
     test('sin gestor falla', () {

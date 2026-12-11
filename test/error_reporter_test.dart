@@ -48,6 +48,21 @@ void main() {
     expect(reported, hasLength(1));
   });
 
+  test('los rechazos de negocio muestran su mensaje y no se reportan', () {
+    expect(
+        AppErrorMapper.message(StateError('Ya existe una obra con este número.')),
+        'Ya existe una obra con este número.');
+    expect(
+        AppErrorMapper.message(
+            ArgumentError('La fecha estimada no puede ser anterior al inicio.')),
+        'La fecha estimada no puede ser anterior al inicio.');
+    expect(reported, isEmpty);
+    // Un error interno de Dart sigue siendo genérico y se reporta.
+    expect(AppErrorMapper.message(StateError('No element')),
+        'No fue posible completar la operación. Intenta nuevamente.');
+    expect(reported, hasLength(1));
+  });
+
   test('sin sink instalado no hace nada', () {
     ErrorReporter.install(null);
     AppErrorMapper.map(StateError('x'));

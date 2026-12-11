@@ -11,6 +11,7 @@ import '../../../shared/widgets/app_empty_state.dart';
 import '../../../shared/widgets/app_error_state.dart';
 import '../../../shared/widgets/app_loader.dart';
 import '../../../shared/widgets/app_navigation_drawer.dart';
+import '../../../shared/widgets/text_input_dialog.dart';
 import '../../projects/domain/project.dart';
 import '../../projects/presentation/project_providers.dart';
 import '../../users/domain/user_profile.dart';
@@ -566,6 +567,9 @@ class _ExecutorActions extends ConsumerWidget {
                           onPressed: () => Navigator.pop(context, true),
                           child: const Text('Enviar'))
                     ])));
+    // Al cancelar no se libera el controlador aquí: el campo sigue montado
+    // durante la animación de cierre y liberarlo rompe la app. Sin listeners,
+    // el recolector de basura lo descarta.
     if (answer != true) return;
     final ok = await ref
         .read(operationalTaskActionProvider.notifier)
@@ -706,28 +710,13 @@ Widget _field(TextEditingController c, String label, {int lines = 1}) =>
             validator: (value) => value == null || value.trim().isEmpty
                 ? 'Este campo es obligatorio'
                 : null));
-Future<String?> _comment(
-    BuildContext context, String title, String label) async {
-  final controller = TextEditingController();
-  final result = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-              title: Text(title),
-              content: TextField(
-                  controller: controller,
-                  maxLines: 3,
-                  decoration: InputDecoration(labelText: label)),
-              actions: [
-                TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('Volver')),
-                FilledButton(
-                    onPressed: () => Navigator.pop(context, controller.text),
-                    child: const Text('Confirmar'))
-              ]));
-  controller.dispose();
-  return result;
-}
+Future<String?> _comment(BuildContext context, String title, String label) =>
+    showTextInputDialog(context,
+        title: title,
+        label: label,
+        confirmLabel: 'Confirmar',
+        cancelLabel: 'Volver',
+        maxLines: 3);
 
 void _snack(BuildContext context, String message) =>
     ScaffoldMessenger.of(context)

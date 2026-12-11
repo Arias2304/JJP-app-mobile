@@ -9,6 +9,7 @@ import '../../../core/errors/app_error_mapper.dart';
 import '../../../core/utils/colombian_business_days.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_loader.dart';
+import '../../../shared/widgets/text_input_dialog.dart';
 import '../../projects/domain/project.dart';
 import '../../projects/domain/project_financials.dart' show formatCop;
 import '../../projects/presentation/project_providers.dart';
@@ -198,21 +199,33 @@ class _QuoteReference extends StatelessWidget {
   }
 }
 
-/// Importa el Excel del cotizador en una obra existente (solo Admin).
-class ProjectQuoteImportPage extends ConsumerStatefulWidget {
-  const ProjectQuoteImportPage({required this.projectId, super.key});
-  final String projectId;
+/// Selector del Excel del cotizador con vista previa editable: elige la hoja
+/// (plan), permite renombrar capítulos/ítems y marcar qué ítems se importan.
+/// Lo usan la importación en una obra existente y la creación de obra.
+class QuoteFileEditor extends StatefulWidget {
+  const QuoteFileEditor(
+      {required this.onChanged, this.enabled = true, super.key});
+
+  /// Se llama con la cotización elegida y editada (null si aún no hay una).
+  final ValueChanged<ProjectQuote?> onChanged;
+  final bool enabled;
+
   @override
-  ConsumerState<ProjectQuoteImportPage> createState() =>
-      _ProjectQuoteImportPageState();
+  State<QuoteFileEditor> createState() => _QuoteFileEditorState();
 }
 
-class _ProjectQuoteImportPageState
-    extends ConsumerState<ProjectQuoteImportPage> {
+class _QuoteFileEditorState extends State<QuoteFileEditor> {
   List<ProjectQuote> _candidates = const [];
   ProjectQuote? _quote;
   String? _error;
-  bool _reading = false, _saving = false, _showExcluded = false;
+  bool _reading = false, _showExcluded = false;
+
+  bool get _enabled => widget.enabled && !_reading;
+
+  void _select(ProjectQuote? quote) {
+    setState(() => _quote = quote);
+    widget.onChanged(quote);
+  }
 
   Future<void> _pickFile() async {
     setState(() {
@@ -241,9 +254,9 @@ class _ProjectQuoteImportPageState
       if (!mounted) return;
       setState(() {
         _candidates = candidates;
-        _quote = candidates.length == 1 ? candidates.single : null;
         _reading = false;
       });
+      _select(candidates.length == 1 ? candidates.single : null);
     } catch (error, stack) {
       if (!mounted) return;
       setState(() {
@@ -258,31 +271,190 @@ class _ProjectQuoteImportPageState
   void _updateChapter(int index, QuoteChapter chapter) {
     final chapters = [..._quote!.chapters];
     chapters[index] = chapter;
-    setState(() => _quote = _quote!.copyWith(chapters: chapters));
+    _select(_quote!.copyWith(chapters: chapters));
   }
 
-  Future<String?> _editText(String title, String value) {
-    final controller = TextEditingController(text: value);
-    return showDialog<String>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-              title: Text(title),
-              content: TextField(
-                  controller: controller,
-                  autofocus: true,
-                  minLines: 1,
-                  maxLines: 5),
-              actions: [
-                TextButton(
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                    child: const Text('Cancelar')),
-                FilledButton(
-                    onPressed: () =>
-                        Navigator.of(dialogContext).pop(controller.text.trim()),
-                    child: const Text('Guardar')),
-              ],
-            )).whenComplete(controller.dispose);
+  Future<String?> _editText(String title, String value) =>
+      showTextInputDialog(context, title: title, initialValue: value);
+
+  @override
+  Widget build(BuildContext context) {
+    final quote = _quote;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      OutlinedButton.icon(
+          onPressed: _enabled ? _pickFile : null,
+          icon: const Icon(Icons.upload_file),
+          label: Text(_reading
+              ? 'Leyendo...'
+              : _candidates.isEmpty
+                  ? 'Seleccionar archivo'
+                  : 'Cambiar archivo')),
+      if (_error != null)
+        Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(_error!,
+                style: const TextStyle(color: AppColors.danger, fontSize: 12))),
+      if (_candidates.length > 1) ...[
+        const SizedBox(height: 18),
+        const Text('¿Qué plan se contrató?',
+            style: TextStyle(fontWeight: FontWeight.w800)),
+        const SizedBox(height: 6),
+        Wrap(
+            spacing: 8,
+            children: _candidates
+                .map((candidate) => ChoiceChip(
+                    label: Text(
+                        '${candidate.sheetName} · ${formatCop(candidate.quotedTotal ?? candidate.includedSubtotal)}'),
+                    selected: quote?.sheetName == candidate.sheetName,
+                    onSelected: _enabled ? (_) => _select(candidate) : null))
+                .toList()),
+      ],
+      if (quote != null) ..._preview(quote),
+    ]);
   }
+
+  static List<num?> _alignedItemWeights(QuoteChapter chapter) {
+    final weights = QuoteWeights.distribute(
+        chapter.includedItems.map((item) => item.value).toList());
+    var next = 0;
+    return [
+      for (final item in chapter.items) item.included ? weights[next++] : null
+    ];
+  }
+
+  List<Widget> _preview(ProjectQuote quote) {
+    // Pesos alineados con capítulos e ítems (null si no se importan).
+    final included = quote.includedChapters;
+    final includedWeights =
+        QuoteWeights.distribute(included.map((c) => c.subtotal).toList());
+    final chapterWeights = [
+      for (final chapter in quote.chapters)
+        included.contains(chapter)
+            ? includedWeights[included.indexOf(chapter)]
+            : null
+    ];
+    final itemWeights = [
+      for (final chapter in quote.chapters) _alignedItemWeights(chapter)
+    ];
+    return [
+      const SizedBox(height: 18),
+      AppCard(child: _QuoteReference(quote: quote)),
+      const SizedBox(height: 8),
+      Row(children: [
+        Expanded(
+            child: Text(
+                '${quote.includedItemCount} ítems seleccionados · ${formatCop(quote.includedSubtotal)}',
+                style: const TextStyle(fontWeight: FontWeight.w800))),
+        if (quote.excludedItemCount > 0)
+          TextButton(
+              onPressed: () => setState(() => _showExcluded = !_showExcluded),
+              child: Text(_showExcluded
+                  ? 'Ocultar no cotizados'
+                  : 'Ver no cotizados (${quote.excludedItemCount})')),
+      ]),
+      for (var c = 0; c < quote.chapters.length; c++)
+        Builder(builder: (context) {
+          final chapter = quote.chapters[c];
+          final weight = chapterWeights[c];
+          return Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: AppCard(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Row(children: [
+                      Expanded(
+                          child: Text(chapter.title,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w800))),
+                      IconButton(
+                          tooltip: 'Cambiar nombre del objetivo',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                          onPressed: !_enabled
+                              ? null
+                              : () async {
+                                  final value = await _editText(
+                                      'Nombre del objetivo', chapter.title);
+                                  if (!mounted) return;
+                                  if (value != null && value.isNotEmpty)
+                                    _updateChapter(
+                                        c, chapter.copyWith(title: value));
+                                }),
+                    ]),
+                    Text(
+                        weight == null
+                            ? 'Sin ítems seleccionados: no se crea'
+                            : 'Objetivo · peso $weight % · ${formatCop(chapter.subtotal)}',
+                        style: const TextStyle(
+                            fontSize: 11, color: AppColors.muted)),
+                    for (var i = 0; i < chapter.items.length; i++)
+                      if (chapter.items[i].included || _showExcluded)
+                        Builder(builder: (context) {
+                          final item = chapter.items[i];
+                          final itemWeight = itemWeights[c][i];
+                          return CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            dense: true,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            value: item.included,
+                            onChanged: !_enabled
+                                ? null
+                                : (value) {
+                                    final items = [...chapter.items];
+                                    items[i] =
+                                        item.copyWith(included: value ?? false);
+                                    _updateChapter(
+                                        c, chapter.copyWith(items: items));
+                                  },
+                            title: Text(item.description,
+                                style: const TextStyle(fontSize: 12)),
+                            subtitle: Text(
+                                '${_quantity(item.quantity)} ${item.unit} · ${formatCop(item.value)}'
+                                '${itemWeight == null ? '' : ' · peso $itemWeight %'}'
+                                '${item.observation.isEmpty ? '' : ' · ${item.observation}'}',
+                                style: const TextStyle(fontSize: 11)),
+                            secondary: IconButton(
+                                tooltip: 'Editar nombre de la actividad',
+                                visualDensity: VisualDensity.compact,
+                                icon: const Icon(Icons.edit_outlined, size: 18),
+                                onPressed: !_enabled
+                                    ? null
+                                    : () async {
+                                        final value = await _editText(
+                                            'Nombre de la actividad',
+                                            item.description);
+                                        if (!mounted ||
+                                            value == null ||
+                                            value.isEmpty) return;
+                                        final items = [...chapter.items];
+                                        items[i] =
+                                            item.copyWith(description: value);
+                                        _updateChapter(
+                                            c, chapter.copyWith(items: items));
+                                      }),
+                          );
+                        }),
+                  ])));
+        }),
+    ];
+  }
+}
+
+/// Importa el Excel del cotizador en una obra existente (solo Admin).
+class ProjectQuoteImportPage extends ConsumerStatefulWidget {
+  const ProjectQuoteImportPage({required this.projectId, super.key});
+  final String projectId;
+  @override
+  ConsumerState<ProjectQuoteImportPage> createState() =>
+      _ProjectQuoteImportPageState();
+}
+
+class _ProjectQuoteImportPageState
+    extends ConsumerState<ProjectQuoteImportPage> {
+  ProjectQuote? _quote;
+  String? _error;
+  bool _saving = false;
 
   Future<void> _import(Project project, int existingObjectives) async {
     final quote = _quote!;
@@ -293,6 +465,7 @@ class _ProjectQuoteImportPageState
               content: Text(
                   'Se crearán ${quote.includedChapters.length} objetivos y ${quote.includedItemCount} actividades con pesos proporcionales a su valor. '
                   'Las tareas se crean después a mano.\n\n'
+                  'El total cotizado queda como presupuesto del cliente en la información financiera.\n\n'
                   'La cotización solo se puede importar una vez por obra.'),
               actions: [
                 TextButton(
@@ -355,38 +528,15 @@ class _ProjectQuoteImportPageState
                   'Selecciona el Excel del cotizador (.xlsx). Cada capítulo será un objetivo y cada ítem con cantidad una actividad. Los valores solo los ven Admin y Gestor.',
                   style: TextStyle(color: AppColors.muted, fontSize: 12)),
               const SizedBox(height: 12),
-              OutlinedButton.icon(
-                  onPressed: _reading || _saving ? null : _pickFile,
-                  icon: const Icon(Icons.upload_file),
-                  label: Text(_reading
-                      ? 'Leyendo...'
-                      : _candidates.isEmpty
-                          ? 'Seleccionar archivo'
-                          : 'Cambiar archivo')),
+              QuoteFileEditor(
+                  enabled: !_saving,
+                  onChanged: (value) => setState(() => _quote = value)),
               if (_error != null)
                 Padding(
                     padding: const EdgeInsets.only(top: 12),
                     child: Text(_error!,
                         style: const TextStyle(
                             color: AppColors.danger, fontSize: 12))),
-              if (_candidates.length > 1) ...[
-                const SizedBox(height: 18),
-                const Text('¿Qué plan se contrató?',
-                    style: TextStyle(fontWeight: FontWeight.w800)),
-                const SizedBox(height: 6),
-                Wrap(
-                    spacing: 8,
-                    children: _candidates
-                        .map((candidate) => ChoiceChip(
-                            label: Text(
-                                '${candidate.sheetName} · ${formatCop(candidate.quotedTotal ?? candidate.includedSubtotal)}'),
-                            selected: quote?.sheetName == candidate.sheetName,
-                            onSelected: _saving
-                                ? null
-                                : (_) => setState(() => _quote = candidate)))
-                        .toList()),
-              ],
-              if (quote != null) ..._preview(quote),
               if (quote != null) ...[
                 const SizedBox(height: 18),
                 if (objectives.isNotEmpty)
@@ -406,130 +556,5 @@ class _ProjectQuoteImportPageState
               ],
             ]),
     );
-  }
-
-  static List<num?> _alignedItemWeights(QuoteChapter chapter) {
-    final weights = QuoteWeights.distribute(
-        chapter.includedItems.map((item) => item.value).toList());
-    var next = 0;
-    return [
-      for (final item in chapter.items) item.included ? weights[next++] : null
-    ];
-  }
-
-  List<Widget> _preview(ProjectQuote quote) {
-    // Pesos alineados con capítulos e ítems (null si no se importan).
-    final included = quote.includedChapters;
-    final includedWeights =
-        QuoteWeights.distribute(included.map((c) => c.subtotal).toList());
-    final chapterWeights = [
-      for (final chapter in quote.chapters)
-        included.contains(chapter)
-            ? includedWeights[included.indexOf(chapter)]
-            : null
-    ];
-    final itemWeights = [
-      for (final chapter in quote.chapters) _alignedItemWeights(chapter)
-    ];
-    return [
-      const SizedBox(height: 18),
-      AppCard(child: _QuoteReference(quote: quote)),
-      const SizedBox(height: 8),
-      Row(children: [
-        Expanded(
-            child: Text(
-                '${quote.includedItemCount} ítems seleccionados · ${formatCop(quote.includedSubtotal)}',
-                style: const TextStyle(fontWeight: FontWeight.w800))),
-        if (quote.excludedItemCount > 0)
-          TextButton(
-              onPressed: () => setState(() => _showExcluded = !_showExcluded),
-              child: Text(_showExcluded
-                  ? 'Ocultar no cotizados'
-                  : 'Ver no cotizados (${quote.excludedItemCount})')),
-      ]),
-      for (var c = 0; c < quote.chapters.length; c++)
-        Builder(builder: (context) {
-          final chapter = quote.chapters[c];
-          final weight = chapterWeights[c];
-          return Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: AppCard(
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                    Row(children: [
-                      Expanded(
-                          child: Text(chapter.title,
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.w800))),
-                      IconButton(
-                          tooltip: 'Cambiar nombre del objetivo',
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.edit_outlined, size: 18),
-                          onPressed: _saving
-                              ? null
-                              : () async {
-                                  final value = await _editText(
-                                      'Nombre del objetivo', chapter.title);
-                                  if (value != null && value.isNotEmpty)
-                                    _updateChapter(
-                                        c, chapter.copyWith(title: value));
-                                }),
-                    ]),
-                    Text(
-                        weight == null
-                            ? 'Sin ítems seleccionados: no se crea'
-                            : 'Objetivo · peso $weight % · ${formatCop(chapter.subtotal)}',
-                        style: const TextStyle(
-                            fontSize: 11, color: AppColors.muted)),
-                    for (var i = 0; i < chapter.items.length; i++)
-                      if (chapter.items[i].included || _showExcluded)
-                        Builder(builder: (context) {
-                          final item = chapter.items[i];
-                          final itemWeight = itemWeights[c][i];
-                          return CheckboxListTile(
-                            contentPadding: EdgeInsets.zero,
-                            dense: true,
-                            controlAffinity: ListTileControlAffinity.leading,
-                            value: item.included,
-                            onChanged: _saving
-                                ? null
-                                : (value) {
-                                    final items = [...chapter.items];
-                                    items[i] =
-                                        item.copyWith(included: value ?? false);
-                                    _updateChapter(
-                                        c, chapter.copyWith(items: items));
-                                  },
-                            title: Text(item.description,
-                                style: const TextStyle(fontSize: 12)),
-                            subtitle: Text(
-                                '${_quantity(item.quantity)} ${item.unit} · ${formatCop(item.value)}'
-                                '${itemWeight == null ? '' : ' · peso $itemWeight %'}'
-                                '${item.observation.isEmpty ? '' : ' · ${item.observation}'}',
-                                style: const TextStyle(fontSize: 11)),
-                            secondary: IconButton(
-                                tooltip: 'Editar nombre de la actividad',
-                                visualDensity: VisualDensity.compact,
-                                icon: const Icon(Icons.edit_outlined, size: 18),
-                                onPressed: _saving
-                                    ? null
-                                    : () async {
-                                        final value = await _editText(
-                                            'Nombre de la actividad',
-                                            item.description);
-                                        if (value == null || value.isEmpty)
-                                          return;
-                                        final items = [...chapter.items];
-                                        items[i] =
-                                            item.copyWith(description: value);
-                                        _updateChapter(
-                                            c, chapter.copyWith(items: items));
-                                      }),
-                          );
-                        }),
-                  ])));
-        }),
-    ];
   }
 }

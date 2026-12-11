@@ -3,6 +3,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/errors/app_exception.dart';
 import '../../users/domain/user_profile.dart';
 import '../domain/project_policy.dart';
 import '../domain/project.dart';
@@ -23,6 +24,14 @@ abstract interface class ProjectObjectiveRepository {
       required ProjectObjective objective,
       required ProjectObjectiveDraft draft,
       required UserProfile actor});
+
+  /// Elimina el objetivo y sus actividades. Solo Admin, y solo si el objetivo
+  /// no tiene tareas (las tareas guardan reportes, fotos e historial que no
+  /// deben quedar huérfanos).
+  Future<void> deleteObjective(
+      {required Project project,
+      required ProjectObjective objective,
+      required UserProfile actor});
 }
 
 class FirestoreProjectObjectiveRepository
@@ -31,6 +40,10 @@ class FirestoreProjectObjectiveRepository
   final FirebaseFirestore _firestore;
   CollectionReference<Map<String, dynamic>> get _objectives =>
       _firestore.collection('project_objectives');
+  CollectionReference<Map<String, dynamic>> get _activities =>
+      _firestore.collection('project_activities');
+  CollectionReference<Map<String, dynamic>> get _tasks =>
+      _firestore.collection('tasks');
   ProjectTimelineRepository get _timeline => FirestoreProjectTimelineRepository(_firestore);
   bool _canManage(UserProfile actor, Project project) =>
       actor.role == UserRole.admin ||
@@ -116,6 +129,43 @@ class FirestoreProjectObjectiveRepository
       title: 'Objetivo actualizado', description: '${actor.fullName} actualizó el objetivo ${draft.title.trim()}.',
       entityType: TimelineEntityType.objective, entityId: objective.id,
       metadata: {'objectiveTitle': draft.title.trim()},
+    ), actor);
+  }
+
+  @override
+  Future<void> deleteObjective(
+      {required Project project,
+      required ProjectObjective objective,
+      required UserProfile actor}) async {
+    if (!ProjectPolicy.canDeleteObjective(actor))
+      throw StateError('Solo el administrador puede eliminar objetivos.');
+    if (objective.projectId != project.id)
+      throw StateError('El objetivo no pertenece a esta obra.');
+    final tasks = await _tasks
+        .where('projectId', isEqualTo: project.id)
+        .where('objectiveId', isEqualTo: objective.id)
+        .limit(1)
+        .get();
+    if (tasks.docs.isNotEmpty)
+      throw const AppException(
+          'El objetivo tiene tareas. Solo se pueden eliminar objetivos sin tareas.');
+    final activities = await _activities
+        .where('projectId', isEqualTo: project.id)
+        .where('objectiveId', isEqualTo: objective.id)
+        .get();
+    final batch = _firestore.batch();
+    for (final activity in activities.docs) {
+      batch.delete(activity.reference);
+    }
+    batch.delete(_objectives.doc(objective.id));
+    await batch.commit();
+    await _timeline.recordEvent(ProjectTimelineEventDraft(
+      projectId: project.id, type: ProjectTimelineEventType.objectiveUpdated,
+      title: 'Objetivo eliminado',
+      description: '${actor.fullName} eliminó el objetivo ${objective.title}'
+          '${activities.docs.isEmpty ? '' : ' y sus ${activities.docs.length} actividades'}.',
+      entityType: TimelineEntityType.objective, entityId: objective.id,
+      metadata: {'objectiveTitle': objective.title},
     ), actor);
   }
 }

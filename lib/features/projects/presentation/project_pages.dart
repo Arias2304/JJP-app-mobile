@@ -30,6 +30,8 @@ import '../domain/project_objective.dart';
 import '../domain/project_activity.dart';
 import 'project_providers.dart';
 import 'project_financials_page.dart';
+import '../../quotes/data/project_quote_repository.dart';
+import '../../quotes/domain/project_quote.dart';
 import '../../quotes/presentation/project_quote_pages.dart';
 import 'task_objectives_widgets.dart';
 
@@ -274,6 +276,10 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
       _due = DateTime.now().add(const Duration(days: 7));
   String? _manager;
   TaskPriority _priority = TaskPriority.medium;
+  _StructureMode _mode = _StructureMode.manual;
+  ProjectQuote? _quote;
+  String? _quoteError;
+  bool _importing = false;
   @override
   void dispose() {
     for (final c in [
@@ -300,6 +306,7 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
     // trabajadores se asignan después desde "Gestionar equipo".
     final managers = ref.watch(activeUsersProvider(UserRole.manager));
     final action = ref.watch(projectActionProvider);
+    final busy = action.isLoading || _importing;
     return Scaffold(
         appBar: AppBar(title: const Text('Nueva obra')),
         body: managers.isLoading
@@ -343,6 +350,36 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
                           'El supervisor, los clientes y los trabajadores se asignan después desde "Gestionar equipo".',
                           style:
                               TextStyle(color: AppColors.muted, fontSize: 12))),
+                  const _FormHeading('Estructura de la obra'),
+                  SegmentedButton<_StructureMode>(
+                      segments: const [
+                        ButtonSegment(
+                            value: _StructureMode.manual,
+                            icon: Icon(Icons.edit_note),
+                            label: Text('A mano')),
+                        ButtonSegment(
+                            value: _StructureMode.quote,
+                            icon: Icon(Icons.upload_file),
+                            label: Text('Cotización')),
+                      ],
+                      selected: {_mode},
+                      onSelectionChanged: busy
+                          ? null
+                          : (value) => setState(() {
+                                _mode = value.single;
+                                _quoteError = null;
+                              })),
+                  if (_mode == _StructureMode.quote) ...[
+                    const Padding(
+                        padding: EdgeInsets.only(top: 10, bottom: 12),
+                        child: Text(
+                            'Carga el Excel del cotizador (.xlsx). Cada capítulo será un objetivo y cada ítem una actividad. Las tareas se crean después a mano. El total cotizado queda como presupuesto del cliente.',
+                            style: TextStyle(
+                                color: AppColors.muted, fontSize: 12))),
+                    QuoteFileEditor(enabled: !busy, onChanged: _onQuote),
+                    if (_quoteError != null) _ErrorText(_quoteError!),
+                  ],
+                  if (_mode == _StructureMode.manual) ...[
                   const _FormHeading('Estructura inicial obligatoria'),
                   _field(_objectiveTitle, 'OBJETIVO'),
                   _field(_objectiveDescription, 'DESCRIPCIÓN DEL OBJETIVO',
@@ -366,17 +403,47 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
                           'Los trabajadores de la tarea se asignan cuando la obra tenga equipo.',
                           style:
                               TextStyle(color: AppColors.muted, fontSize: 12))),
+                  ],
                   if (action.hasError) _ErrorText('${action.error}'),
                   const SizedBox(height: 10),
                   FilledButton(
-                      onPressed: action.isLoading ? null : _save,
-                      child: Text(
-                          action.isLoading ? 'Guardando...' : 'Crear obra'))
+                      onPressed: busy ? null : _save,
+                      child: Text(_importing
+                          ? 'Importando cotización...'
+                          : action.isLoading
+                              ? 'Guardando...'
+                              : 'Crear obra'))
                 ])));
   }
 
+  /// Precarga datos del Excel: conjunto (si está vacío) y fecha estimada
+  /// según el plazo cotizado en días hábiles.
+  void _onQuote(ProjectQuote? quote) => setState(() {
+        _quote = quote;
+        _quoteError = null;
+        if (quote == null) return;
+        if (_complex.text.trim().isEmpty && quote.projectName.isNotEmpty)
+          _complex.text = quote.projectName;
+        final days = quote.executionBusinessDays;
+        if (days != null && days > 0)
+          _end = ColombianBusinessDays.addBusinessDays(_start, days);
+      });
+
   Future<void> _save() async {
-    if (!_form.currentState!.validate()) return;
+    final formValid = _form.currentState!.validate();
+    if (_mode == _StructureMode.quote) {
+      final quote = _quote;
+      final quoteError = quote == null
+          ? 'Selecciona el Excel de la cotización.'
+          : quote.includedItemCount == 0
+              ? 'Selecciona al menos un ítem de la cotización.'
+              : null;
+      setState(() => _quoteError = quoteError);
+      if (!formValid || quoteError != null) return;
+      await _saveWithQuote(quote!);
+      return;
+    }
+    if (!formValid) return;
     final draft = ProjectDraft(
         projectNumber: _number.text,
         name: _name.text,
@@ -404,7 +471,52 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
     final id = await ref.read(projectActionProvider.notifier).create(draft);
     if (mounted && id != null) context.go('/projects/$id');
   }
+
+  ProjectDraft _baseDraft() => ProjectDraft(
+      projectNumber: _number.text,
+      name: _name.text,
+      complexName: _complex.text,
+      address: _address.text,
+      city: _city.text,
+      startDate: _start,
+      estimatedEndDate: _end,
+      managerId: _manager ?? '',
+      initialTasks: const [],
+      structureFromQuote: true);
+
+  /// Crea la obra y luego importa la cotización. Si la importación falla, la
+  /// obra queda creada y la cotización se puede cargar desde su detalle.
+  Future<void> _saveWithQuote(ProjectQuote quote) async {
+    final id =
+        await ref.read(projectActionProvider.notifier).create(_baseDraft());
+    if (!mounted || id == null) return;
+    final actor = ref.read(currentUserProvider);
+    setState(() => _importing = true);
+    String? importError;
+    try {
+      final project = await ref
+          .read(projectRepositoryProvider)
+          .watchById(id)
+          .firstWhere((project) => project != null);
+      await ref.read(projectQuoteRepositoryProvider).importQuote(
+          project: project!,
+          quote: quote,
+          existingObjectiveCount: 0,
+          actor: actor!);
+    } catch (error, stack) {
+      importError = AppErrorMapper.message(AppErrorMapper.map(error, stack));
+    }
+    if (!mounted) return;
+    setState(() => _importing = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(importError == null
+            ? 'Obra creada con ${quote.includedItemCount} actividades de la cotización.'
+            : 'La obra se creó, pero la cotización no se importó: $importError Puedes cargarla desde el detalle de la obra.')));
+    context.go('/projects/$id');
+  }
 }
+
+enum _StructureMode { manual, quote }
 
 class ProjectDetailPage extends ConsumerWidget {
   const ProjectDetailPage({required this.projectId, super.key});
@@ -912,8 +1024,20 @@ class ProjectObjectivePage extends ConsumerWidget {
         ProjectPolicy.canManageTasks(ref.watch(currentUserProvider)!, project);
     final activities = ref.watch(projectActivitiesProvider(
         (objectiveId: objectiveId, projectId: projectId)));
+    final user = ref.watch(currentUserProvider);
+    final canDelete = user != null &&
+        !project.isDeleted &&
+        ProjectPolicy.canDeleteObjective(user);
     return Scaffold(
-        appBar: AppBar(title: const Text('Objetivo')),
+        appBar: AppBar(title: const Text('Objetivo'), actions: [
+          if (canDelete)
+            IconButton(
+                tooltip: 'Eliminar objetivo',
+                icon: const Icon(Icons.delete_outline),
+                onPressed: () => _confirmDeleteObjective(
+                    context, ref, project, objective,
+                    activityCount: activities.valueOrNull?.length)),
+        ]),
         body: ListView(padding: const EdgeInsets.all(18), children: [
           AppCard(
               child: Column(
@@ -958,6 +1082,46 @@ class ProjectObjectivePage extends ConsumerWidget {
                               ))))
                           .toList())),
         ]));
+  }
+}
+
+Future<void> _confirmDeleteObjective(BuildContext context, WidgetRef ref,
+    Project project, ProjectObjective objective,
+    {int? activityCount}) async {
+  final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+              title: const Text('Eliminar objetivo'),
+              content: Text('¿Eliminar el objetivo "${objective.title}"'
+                  '${activityCount == null || activityCount == 0 ? '' : ' y sus $activityCount actividades'}?\n\n'
+                  'Solo se puede eliminar si no tiene tareas. Esta acción no se puede deshacer. '
+                  'Al terminar, revisa los pesos de los objetivos restantes.'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    child: const Text('Cancelar')),
+                FilledButton(
+                    style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.danger),
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
+                    child: const Text('Eliminar')),
+              ]));
+  if (confirmed != true || !context.mounted) return;
+  final router = GoRouter.of(context);
+  final messenger = ScaffoldMessenger.of(context);
+  final ok = await ref
+      .read(projectActionProvider.notifier)
+      .deleteObjective(project, objective);
+  if (ok) {
+    messenger.showSnackBar(
+        const SnackBar(content: Text('Objetivo eliminado.')));
+    router.go('/projects/${project.id}');
+  } else {
+    final error = ref.read(projectActionProvider).error;
+    messenger.showSnackBar(SnackBar(
+        content: Text(error == null
+            ? 'No fue posible eliminar el objetivo.'
+            : AppErrorMapper.message(error))));
   }
 }
 

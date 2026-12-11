@@ -29,7 +29,8 @@ class ProjectDraft {
       this.budgetAmount,
       required this.initialTasks,
       this.initialObjective,
-      this.initialActivity});
+      this.initialActivity,
+      this.structureFromQuote = false});
   final String projectNumber, name, complexName, address, city, managerId, supervisorId;
   final DateTime startDate, estimatedEndDate;
   final List<String> clientIds, workerIds;
@@ -38,6 +39,11 @@ class ProjectDraft {
   final List<TaskDraft> initialTasks;
   final ProjectObjectiveDraft? initialObjective;
   final ProjectActivityDraft? initialActivity;
+
+  /// La estructura (objetivos y actividades) sale de la cotización, que se
+  /// importa justo después de crear la obra. En ese caso no se crean objetivo,
+  /// actividad ni tarea iniciales.
+  final bool structureFromQuote;
 
   String? validate() {
     if ([projectNumber, name, complexName, address, city]
@@ -52,6 +58,13 @@ class ProjectDraft {
     if (managerId.isEmpty) return 'Debes seleccionar un gestor.';
     if (budgetAmount != null && budgetAmount! < 0)
       return 'El presupuesto debe ser mayor o igual a cero.';
+    if (structureFromQuote) {
+      if (initialObjective != null ||
+          initialActivity != null ||
+          initialTasks.isNotEmpty)
+        return 'Con cotización, la estructura inicial se crea desde el Excel.';
+      return null;
+    }
     if (initialObjective == null ||
         initialActivity == null ||
         initialTasks.isEmpty)
@@ -302,6 +315,11 @@ class FirestoreProjectRepository implements ProjectRepository {
     for (final id in draft.workerIds) {
       member(id, ProjectMemberRole.worker);
     }
+    if (draft.structureFromQuote) {
+      await batch.commit();
+      await _recordCreated(projectRef.id, project, actor);
+      return projectRef.id;
+    }
     final objectiveRef = _objectives.doc();
     final objective = ProjectObjective(
         id: objectiveRef.id,
@@ -363,14 +381,18 @@ class FirestoreProjectRepository implements ProjectRepository {
       });
     }
     await batch.commit();
-    await _timeline.recordEvent(ProjectTimelineEventDraft(
-      projectId: projectRef.id, type: ProjectTimelineEventType.projectCreated,
-      title: 'Obra creada', description: '${actor.fullName} creó la obra ${project.name}.',
-      entityType: TimelineEntityType.project, entityId: projectRef.id,
-      idempotencyKey: 'project_created_${projectRef.id}',
-    ), actor);
+    await _recordCreated(projectRef.id, project, actor);
     return projectRef.id;
   }
+
+  Future<void> _recordCreated(
+          String projectId, Project project, UserProfile actor) =>
+      _timeline.recordEvent(ProjectTimelineEventDraft(
+        projectId: projectId, type: ProjectTimelineEventType.projectCreated,
+        title: 'Obra creada', description: '${actor.fullName} creó la obra ${project.name}.',
+        entityType: TimelineEntityType.project, entityId: projectId,
+        idempotencyKey: 'project_created_$projectId',
+      ), actor);
 
   @override
   Future<void> updateProject(

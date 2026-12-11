@@ -284,6 +284,22 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
     }
   }
 
+  Future<bool> deleteObjective(
+      Project project, ProjectObjective objective) async {
+    final actor = ref.read(currentUserProvider);
+    if (actor == null) return false;
+    state = const AsyncLoading<void>();
+    try {
+      await ref.read(projectObjectiveRepositoryProvider).deleteObjective(
+          project: project, objective: objective, actor: actor);
+      state = const AsyncData<void>(null);
+      return true;
+    } catch (error, stack) {
+      state = AsyncError<void>(AppErrorMapper.map(error, stack), stack);
+      return false;
+    }
+  }
+
   Future<bool> createActivity(Project project, ProjectObjective objective,
       ProjectActivityDraft draft) async {
     final actor = ref.read(currentUserProvider);

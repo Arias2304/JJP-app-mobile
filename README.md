@@ -838,3 +838,51 @@ Validación manual:
 3. La obra muestra 4 objetivos nuevos con sus actividades y pesos; la
    tarjeta Cotización muestra valores y referencia.
 4. Con el Gestor de la obra se ve la tarjeta; con el Supervisor no.
+
+## Ajustes de cotización, objetivos y sesión (diciembre 2026)
+
+- **Error rojo al editar nombres en la cotización** (`'_dependents.isEmpty'`):
+  el diálogo liberaba su campo de texto mientras se cerraba. Ahora los
+  diálogos de texto usan `showTextInputDialog`
+  (`lib/shared/widgets/text_input_dialog.dart`), que libera el controlador
+  cuando el diálogo se desmonta. Mismo arreglo en los comentarios de tareas
+  operativas.
+- **Cambio de usuario sin reiniciar la app**: `accessStateProvider` usaba
+  `asyncExpand`, que se quedaba escuchando el perfil del primer usuario (un
+  snapshot de Firestore nunca termina). Ahora se reconstruye en cada cambio de
+  sesión y cancela el listener anterior.
+- **Cotización → información financiera**: al importar, el total cotizado
+  (`quotedTotal`, o la suma de ítems si el Excel no lo trae) queda como
+  **presupuesto del cliente** en `project_financials`. El presupuesto interno
+  no se toca. En obras importadas antes, la tarjeta muestra el total de la
+  cotización y el formulario lo propone.
+- **Eliminar objetivos** (solo Admin): ícono de papelera en la pantalla del
+  objetivo. Borra el objetivo y sus actividades; se bloquea si el objetivo
+  tiene tareas. Después hay que revisar los pesos de los objetivos restantes.
+- **Nueva obra: a mano o con cotización.** "A mano" funciona como antes
+  (objetivo + actividad + tarea inicial). "Cotización" carga el Excel en el
+  mismo formulario (plan, vista previa, nombres, ítems), precarga el conjunto
+  y la fecha estimada según los días hábiles cotizados, crea la obra sin
+  tareas e importa la cotización. Si la importación falla, la obra queda
+  creada y la cotización se carga desde su detalle. La regla de `projects`
+  ahora acepta `totalTasks >= 0`.
+
+Despliegue (lo ejecuta el usuario; necesario para crear obras con
+cotización):
+
+```bash
+firebase deploy --only firestore:rules
+```
+
+Validación manual:
+
+1. Admin → Cargar cotización → editar el nombre de un capítulo → Guardar: no
+   aparece la pantalla roja.
+2. Importar una cotización → Información financiera muestra el total como
+   presupuesto del cliente.
+3. Abrir un objetivo sin tareas → papelera → se elimina con sus
+   actividades. En uno con tareas, aparece el aviso y no se borra.
+4. Cerrar sesión e iniciar con otro usuario sin cerrar la app: entra con el
+   nuevo usuario.
+5. Nueva obra → Cotización → elegir el Excel → Crear obra: la obra queda con
+   los objetivos/actividades del Excel y el presupuesto del cliente.

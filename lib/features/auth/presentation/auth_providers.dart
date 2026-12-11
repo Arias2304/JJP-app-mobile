@@ -11,24 +11,31 @@ import '../domain/access_state.dart';
 final authStateProvider = StreamProvider(
     (ref) => ref.watch(authRepositoryProvider).authStateChanges());
 
+/// Se reconstruye en cada cambio de sesión: al cambiar de usuario se cancela
+/// el listener del perfil anterior y se abre el del nuevo. (Antes se usaba
+/// `asyncExpand`, que espera a que el stream del perfil termine —un snapshot
+/// de Firestore nunca termina— y dejaba la app pegada al primer usuario hasta
+/// reiniciarla.)
 final accessStateProvider = StreamProvider<AccessState>((ref) {
-  return ref
-      .watch(authRepositoryProvider)
-      .authStateChanges()
-      .asyncExpand((authUser) {
-    if (authUser == null) return Stream.value(const AccessState.signedOut());
-    return ref
-        .watch(userRepositoryProvider)
-        .watchByUid(authUser.uid)
-        .map(accessForProfile)
-        // A transient Firestore error (most commonly the listener changing
-        // during sign-out or a network interruption) is not an authorization
-        // decision.  Keep it distinct from an inactive/missing profile.
-        .transform(StreamTransformer.fromHandlers(
-          handleError: (error, stackTrace, sink) =>
-              sink.add(const AccessState.unavailable()),
-        ));
-  });
+  final auth = ref.watch(authStateProvider);
+  return auth.when(
+    loading: () => Stream.value(const AccessState.loading()),
+    error: (_, __) => Stream.value(const AccessState.unavailable()),
+    data: (authUser) {
+      if (authUser == null) return Stream.value(const AccessState.signedOut());
+      return ref
+          .watch(userRepositoryProvider)
+          .watchByUid(authUser.uid)
+          .map(accessForProfile)
+          // A transient Firestore error (most commonly the listener changing
+          // during sign-out or a network interruption) is not an authorization
+          // decision.  Keep it distinct from an inactive/missing profile.
+          .transform(StreamTransformer.fromHandlers(
+            handleError: (error, stackTrace, sink) =>
+                sink.add(const AccessState.unavailable()),
+          ));
+    },
+  );
 });
 
 class AuthActionState {

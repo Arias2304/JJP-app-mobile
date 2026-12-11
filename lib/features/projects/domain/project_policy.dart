@@ -33,6 +33,10 @@ abstract final class ProjectPolicy {
   /// Supervisor may still edit them through [canManageTasks].
   static bool canCreateObjective(UserProfile actor) =>
       actor.role == UserRole.admin;
+  /// Igual que crear: solo Admin elimina objetivos (y solo si no tienen
+  /// tareas; ver ProjectObjectiveRepository.deleteObjective).
+  static bool canDeleteObjective(UserProfile actor) =>
+      actor.role == UserRole.admin;
   static bool canCreateTask(UserProfile actor, Project project) =>
       canManageTasks(actor, project);
   static bool canAssignTask(UserProfile actor, Project project) =>

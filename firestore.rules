@@ -317,7 +317,10 @@ service cloud.firestore {
         && request.resource.data.managerId is string
         && request.resource.data.supervisorId is string
         && request.resource.data.clientIds is list
-        && request.resource.data.totalTasks >= 1;
+        // Manual: nace con una tarea inicial. Con cotización: nace sin tareas
+        // (los objetivos y actividades se importan del Excel justo después).
+        && request.resource.data.totalTasks is int
+        && request.resource.data.totalTasks >= 0;
       // Eliminar una obra es un borrado lógico (isDeleted, deletedAt,
       // deletedBy) que solo hace Admin. El borrado físico queda bloqueado
       // para no dejar huérfanos tareas, reportes, fotos ni finanzas.

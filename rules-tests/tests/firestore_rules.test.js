@@ -189,6 +189,18 @@ describe("obra nueva sin equipo completo", () => {
       clientIds: [], createdBy: "admin", totalTasks: 1,
     }));
   });
+  test("Admin crea una obra sin tareas para cargar la cotización", async () => {
+    await assertSucceeds(setDoc(doc(db("admin"), "projects", "p3"), {
+      name: "Obra con cotización", managerId: "manager", supervisorId: "",
+      clientIds: [], createdBy: "admin", totalTasks: 0,
+    }));
+  });
+  test("un Gestor no crea obras", async () => {
+    await assertFails(setDoc(doc(db("manager"), "projects", "p4"), {
+      name: "Obra", managerId: "manager", supervisorId: "",
+      clientIds: [], createdBy: "manager", totalTasks: 0,
+    }));
+  });
 });
 
 describe("borrado lógico de obras", () => {

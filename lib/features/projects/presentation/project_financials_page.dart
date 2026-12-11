@@ -8,6 +8,8 @@ import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_empty_state.dart';
 import '../../../shared/widgets/app_error_state.dart';
 import '../../../shared/widgets/app_loader.dart';
+import '../../quotes/presentation/project_quote_pages.dart'
+    show projectQuoteProvider;
 import '../../users/domain/user_profile.dart';
 import '../domain/project.dart';
 import '../domain/project_financials.dart';
@@ -64,14 +66,18 @@ class _ProjectFinancialsPageState extends ConsumerState<ProjectFinancialsPage> {
               body: Center(child: Text('No tienes permiso para esta información.')));
         }
         final data = financials.valueOrNull;
-        if (!_loaded && !financials.isLoading) {
+        final quote = ref.watch(projectQuoteProvider(widget.projectId));
+        if (!_loaded && !financials.isLoading && !quote.isLoading) {
           _loaded = true;
           _internal.text = _editableCop(data?.internalBudgetAmount);
-          _client.text = _editableCop(data?.clientBudgetAmount);
+          // Obras con cotización importada antes de que se llenara solo:
+          // se propone el total cotizado como presupuesto del cliente.
+          _client.text = _editableCop(data?.clientBudgetAmount ??
+              quote.valueOrNull?.clientBudgetAmount);
         }
         return Scaffold(
           appBar: AppBar(title: const Text('Información financiera')),
-          body: financials.isLoading && !_loaded
+          body: !_loaded
               ? const AppLoader()
               : Form(
                   key: _form,
@@ -130,6 +136,7 @@ class ProjectFinancialsSummaryCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final financials = ref.watch(projectFinancialsProvider(projectId));
+    final quote = ref.watch(projectQuoteProvider(projectId)).valueOrNull;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const _SectionHeading('Información financiera'),
       AppCard(
@@ -140,8 +147,12 @@ class ProjectFinancialsSummaryCard extends ConsumerWidget {
           data: (data) => Column(children: [
             _financeRow('Presupuesto interno', formatCop(data?.internalBudgetAmount,
                 currency: data?.currency ?? 'COP')),
-            _financeRow('Presupuesto cliente', formatCop(data?.clientBudgetAmount,
-                currency: data?.currency ?? 'COP')),
+            if (data?.clientBudgetAmount == null && quote != null)
+              _financeRow('Presupuesto cliente (cotización)',
+                  formatCop(quote.clientBudgetAmount))
+            else
+              _financeRow('Presupuesto cliente', formatCop(data?.clientBudgetAmount,
+                  currency: data?.currency ?? 'COP')),
             _financeRow('Moneda', data?.currency ?? 'COP'),
             const SizedBox(height: 8),
             Align(
