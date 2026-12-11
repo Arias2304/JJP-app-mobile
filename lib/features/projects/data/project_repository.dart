@@ -23,9 +23,9 @@ class ProjectDraft {
       required this.startDate,
       required this.estimatedEndDate,
       this.managerId = '',
-      required this.supervisorId,
-      required this.clientIds,
-      required this.workerIds,
+      this.supervisorId = '',
+      this.clientIds = const [],
+      this.workerIds = const [],
       this.budgetAmount,
       required this.initialTasks,
       this.initialObjective,
@@ -47,10 +47,9 @@ class ProjectDraft {
       return 'El número de obra solo puede contener dígitos.';
     if (estimatedEndDate.isBefore(startDate))
       return 'La fecha estimada no puede ser anterior al inicio.';
+    // Solo el gestor es obligatorio al crear: supervisor, clientes y
+    // trabajadores se asignan después desde "Gestionar equipo".
     if (managerId.isEmpty) return 'Debes seleccionar un gestor.';
-    if (supervisorId.isEmpty) return 'Debes seleccionar un supervisor.';
-    if (clientIds.isEmpty) return 'Debes seleccionar al menos un cliente.';
-    if (workerIds.isEmpty) return 'Debes seleccionar al menos un trabajador.';
     if (budgetAmount != null && budgetAmount! < 0)
       return 'El presupuesto debe ser mayor o igual a cero.';
     if (initialObjective == null ||
@@ -62,11 +61,12 @@ class ProjectDraft {
     final activityError = initialActivity!.validate();
     if (activityError != null) return activityError;
     for (final task in initialTasks) {
-      if (task.title.trim().isEmpty ||
-          task.description.trim().isEmpty ||
-          task.assignedUserIds.isEmpty ||
-          task.assignedUserIds.any((id) => !workerIds.contains(id)))
-        return 'Cada tarea debe tener título, descripción y trabajadores de la obra.';
+      if (task.title.trim().isEmpty || task.description.trim().isEmpty)
+        return 'Cada tarea debe tener título y descripción.';
+      // La tarea inicial puede quedar sin trabajadores; si trae alguno, debe
+      // pertenecer a la obra.
+      if (task.assignedUserIds.any((id) => !workerIds.contains(id)))
+        return 'Solo puedes asignar trabajadores de la obra.';
       final scheduleError = task.validateSchedule();
       if (scheduleError != null) return scheduleError;
     }
@@ -81,6 +81,12 @@ abstract interface class ProjectRepository {
   Future<String> create(ProjectDraft draft, UserProfile actor);
   Future<void> updateProject(
       Project project, Map<String, dynamic> changes, UserProfile actor);
+  /// Obras eliminadas (borrado lógico). Solo Admin.
+  Stream<List<Project>> watchDeleted(UserProfile actor);
+  /// Oculta la obra para todos los roles y conserva sus datos. Solo Admin.
+  Future<void> softDelete(Project project, UserProfile actor);
+  /// Revierte [softDelete]. Solo Admin.
+  Future<void> restore(Project project, UserProfile actor);
   Future<void> setMembers(
       {required Project project,
       required String managerId,
@@ -120,6 +126,14 @@ class FirestoreProjectRepository implements ProjectRepository {
         'status': project.status.value,
       };
 
+  /// Las obras eliminadas se filtran aquí: todas las pantallas (obras,
+  /// inicio, calendario, tareas) consumen esta lista y dejan de verlas.
+  List<Project> _active(QuerySnapshot<Map<String, dynamic>> snapshot) =>
+      snapshot.docs
+          .map(Project.fromFirestore)
+          .where((project) => !project.isDeleted)
+          .toList();
+
   @override
   Stream<List<Project>> watchForUser(UserProfile user) {
     // Client screens consume the safe client_projects projection instead of
@@ -129,21 +143,67 @@ class FirestoreProjectRepository implements ProjectRepository {
       return _projects
           .orderBy('updatedAt', descending: true)
           .snapshots()
-          .map((s) => s.docs.map(Project.fromFirestore).toList());
+          .map(_active);
     if (user.role == UserRole.supervisor)
       return _projects
           .where('supervisorId', isEqualTo: user.uid)
           .snapshots()
-          .map((s) => s.docs.map(Project.fromFirestore).toList());
+          .map(_active);
     if (user.role == UserRole.manager)
       return _projects
           .where('managerId', isEqualTo: user.uid)
           .snapshots()
-          .map((s) => s.docs.map(Project.fromFirestore).toList());
+          .map(_active);
     // Workers deliberately cannot read /projects because it contains
     // administrative progress. Their execution screens use worker_task_views
     // instead, which embed only a safe project label.
     return Stream.value(const <Project>[]);
+  }
+
+  @override
+  Stream<List<Project>> watchDeleted(UserProfile actor) {
+    if (actor.role != UserRole.admin) return Stream.value(const <Project>[]);
+    return _projects
+        .where('isDeleted', isEqualTo: true)
+        .snapshots()
+        .map((s) => s.docs.map(Project.fromFirestore).toList()
+          ..sort((a, b) => (b.deletedAt?.millisecondsSinceEpoch ?? 0)
+              .compareTo(a.deletedAt?.millisecondsSinceEpoch ?? 0)));
+  }
+
+  @override
+  Future<void> softDelete(Project project, UserProfile actor) =>
+      _setDeleted(project, actor, deleted: true);
+
+  @override
+  Future<void> restore(Project project, UserProfile actor) =>
+      _setDeleted(project, actor, deleted: false);
+
+  Future<void> _setDeleted(Project project, UserProfile actor,
+      {required bool deleted}) async {
+    if (actor.role != UserRole.admin)
+      throw StateError('Solo un administrador puede eliminar o restaurar obras.');
+    final batch = _firestore.batch();
+    batch.update(_projects.doc(project.id), {
+      'isDeleted': deleted,
+      'deletedAt': deleted ? FieldValue.serverTimestamp() : null,
+      'deletedBy': deleted ? actor.uid : null,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    // La proyección del cliente se marca igual para que la obra desaparezca
+    // también de su vista (las reglas le niegan leerla mientras esté eliminada).
+    batch.set(_clientProjects.doc(project.id),
+        {..._clientProjectData(project), 'isDeleted': deleted},
+        SetOptions(merge: true));
+    await batch.commit();
+    await _timeline.recordEvent(ProjectTimelineEventDraft(
+      projectId: project.id, type: ProjectTimelineEventType.projectUpdated,
+      title: deleted ? 'Obra eliminada' : 'Obra restaurada',
+      description: deleted
+          ? '${actor.fullName} eliminó la obra. Sus datos se conservan.'
+          : '${actor.fullName} restauró la obra.',
+      entityType: TimelineEntityType.project, entityId: project.id,
+    ), actor);
   }
 
   @override
@@ -162,7 +222,7 @@ class FirestoreProjectRepository implements ProjectRepository {
   Future<void> _validatePeople(ProjectDraft draft) async {
     final pairs = <String, UserRole>{
       draft.managerId: UserRole.manager,
-      draft.supervisorId: UserRole.supervisor,
+      if (draft.supervisorId.isNotEmpty) draft.supervisorId: UserRole.supervisor,
     };
     for (final id in draft.clientIds) {
       pairs[id] = UserRole.client;
@@ -234,7 +294,8 @@ class FirestoreProjectRepository implements ProjectRepository {
           'assignedBy': actor.uid
         });
     member(draft.managerId, ProjectMemberRole.manager);
-    member(draft.supervisorId, ProjectMemberRole.supervisor);
+    if (draft.supervisorId.isNotEmpty)
+      member(draft.supervisorId, ProjectMemberRole.supervisor);
     for (final id in draft.clientIds) {
       member(id, ProjectMemberRole.client);
     }
@@ -401,9 +462,10 @@ class FirestoreProjectRepository implements ProjectRepository {
     if (actor.role != UserRole.admin && !_sameIds(clientIds, project.clientIds))
       throw StateError(
           'Un supervisor no puede cambiar los clientes de la obra.');
-    if (managerId.isEmpty || supervisorId.isEmpty || clientIds.isEmpty || workerIds.isEmpty)
-      throw ArgumentError(
-          'La obra debe conservar gestor, supervisor, clientes y trabajadores.');
+    // Solo el gestor es obligatorio: el resto del equipo puede asignarse por
+    // etapas después de crear la obra.
+    if (managerId.isEmpty)
+      throw ArgumentError('La obra debe conservar un gestor.');
     // Validate people independently; task validation is intentionally not used here.
     await _validateMembershipPeople(
         managerId, supervisorId, clientIds, workerIds, actor);
@@ -413,7 +475,7 @@ class FirestoreProjectRepository implements ProjectRepository {
         .get();
     final desired = <String, ProjectMemberRole>{
       managerId: ProjectMemberRole.manager,
-      supervisorId: ProjectMemberRole.supervisor,
+      if (supervisorId.isNotEmpty) supervisorId: ProjectMemberRole.supervisor,
       for (final id in clientIds) id: ProjectMemberRole.client,
       for (final id in workerIds) id: ProjectMemberRole.worker
     };
@@ -491,7 +553,7 @@ class FirestoreProjectRepository implements ProjectRepository {
       List<String> clientIds, List<String> workerIds, UserProfile actor) async {
     final people = <String, UserRole>{
       managerId: UserRole.manager,
-      supervisorId: UserRole.supervisor,
+      if (supervisorId.isNotEmpty) supervisorId: UserRole.supervisor,
       for (final id in clientIds) id: UserRole.client,
       for (final id in workerIds) id: UserRole.worker
     };

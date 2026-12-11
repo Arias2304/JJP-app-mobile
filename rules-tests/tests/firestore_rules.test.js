@@ -178,3 +178,61 @@ describe("aislamiento del Cliente", () => {
     await assertFails(getDoc(doc(db("supervisor"), "project_financials", PROJECT)));
   });
 });
+
+describe("obra nueva sin equipo completo", () => {
+  test("una tarea puede crearse sin trabajadores asignados", async () => {
+    await assertSucceeds(setDoc(doc(db("admin"), "tasks", "t0"), {...newTask("admin"), assignedUserIds: []}));
+  });
+  test("Admin crea una obra sin supervisor ni clientes", async () => {
+    await assertSucceeds(setDoc(doc(db("admin"), "projects", "p2"), {
+      name: "Obra nueva", managerId: "manager", supervisorId: "",
+      clientIds: [], createdBy: "admin", totalTasks: 1,
+    }));
+  });
+});
+
+describe("borrado lógico de obras", () => {
+  async function softDelete() {
+    await env.withSecurityRulesDisabled(async (c) => {
+      await updateDoc(doc(c.firestore(), "projects", PROJECT), {isDeleted: true});
+      await setDoc(doc(c.firestore(), "client_projects", PROJECT), {projectId: PROJECT, isDeleted: true});
+    });
+  }
+  test("solo Admin marca la obra como eliminada", async () => {
+    await assertFails(updateDoc(doc(db("manager"), "projects", PROJECT), {isDeleted: true}));
+    await assertFails(updateDoc(doc(db("supervisor"), "projects", PROJECT), {isDeleted: true}));
+    await assertSucceeds(updateDoc(doc(db("admin"), "projects", PROJECT), {
+      isDeleted: true, deletedBy: "admin", deletedAt: serverTimestamp(),
+    }));
+  });
+  test("nadie borra físicamente una obra", async () => {
+    await assertFails(deleteDoc(doc(db("admin"), "projects", PROJECT)));
+  });
+  test("Admin marca la proyección del cliente como eliminada", async () => {
+    await assertSucceeds(setDoc(doc(db("admin"), "client_projects", PROJECT), {
+      projectId: PROJECT, projectNumber: "1", name: "Obra", complexName: "C",
+      address: "A", city: "B", startDate: Timestamp.now(), estimatedEndDate: Timestamp.now(),
+      status: "started", isDeleted: true,
+    }));
+  });
+  test("Gestor y Supervisor pierden acceso a la obra eliminada y su estructura", async () => {
+    await softDelete();
+    await assertFails(getDoc(doc(db("manager"), "projects", PROJECT)));
+    await assertFails(getDoc(doc(db("supervisor"), "projects", PROJECT)));
+    await assertFails(setDoc(doc(db("supervisor"), "tasks", "t1"), newTask("supervisor")));
+    await assertFails(updateDoc(doc(db("supervisor"), "project_objectives", "o1"), {title: "X"}));
+    await assertSucceeds(getDoc(doc(db("admin"), "projects", PROJECT)));
+  });
+  test("las consultas de lista siguen siendo válidas para Gestor", async () => {
+    await softDelete();
+    await assertSucceeds(getDocs(query(collection(db("manager"), "projects"),
+      where("managerId", "==", "manager"))));
+  });
+  test("Cliente no lee la proyección de una obra eliminada", async () => {
+    await env.withSecurityRulesDisabled((c) =>
+      setDoc(doc(c.firestore(), "client_projects", PROJECT), {projectId: PROJECT}));
+    await assertSucceeds(getDoc(doc(db("client"), "client_projects", PROJECT)));
+    await softDelete();
+    await assertFails(getDoc(doc(db("client"), "client_projects", PROJECT)));
+  });
+});

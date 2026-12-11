@@ -73,10 +73,19 @@ class FirestoreClientProjectRepository implements ClientProjectRepository {
             .map((doc) => doc.data()['projectId'] as String? ?? '')
             .where((id) => id.isNotEmpty)
             .toList();
-        final docs =
-            await Future.wait(ids.map((id) => _projects.doc(id).get()));
+        // Una obra eliminada (borrado lógico) deja de ser legible para el
+        // cliente; se descarta en vez de romper la lista completa.
+        final docs = await Future.wait(ids.map((id) => _projects
+            .doc(id)
+            .get()
+            .then<DocumentSnapshot<Map<String, dynamic>>?>((doc) => doc)
+            .catchError((Object _) => null,
+                test: (error) =>
+                    error is FirebaseException &&
+                    error.code == 'permission-denied')));
         final result = docs
-            .where((doc) => doc.exists)
+            .whereType<DocumentSnapshot<Map<String, dynamic>>>()
+            .where((doc) => doc.exists && doc.data()?['isDeleted'] != true)
             .map(ClientProject.fromFirestore)
             .toList();
         result.sort((a, b) => a.projectNumber.compareTo(b.projectNumber));

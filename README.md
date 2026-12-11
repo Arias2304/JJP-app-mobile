@@ -741,3 +741,48 @@ npm --prefix rules-tests install && npm --prefix rules-tests test   # requiere J
 ```
 
 El workflow `.github/workflows/ci.yml` ejecuta las tres verificaciones en cada push.
+
+## Creación de obra y borrado lógico (diciembre 2026)
+
+**Creación de obra (Admin)**
+
+- Los campos obligatorios se marcan con `*` y una nota lo indica arriba del
+  formulario (también en editar obra).
+- Debajo de las fechas se muestra la duración en **días hábiles de Colombia**:
+  lunes a viernes, sin festivos nacionales (fijos, Ley Emiliani y los que
+  dependen de la Pascua), contando inicio y fin. Se calcula sin conexión en
+  `lib/core/utils/colombian_business_days.dart`.
+- Al crear solo se elige el **gestor**. Supervisor, clientes y trabajadores se
+  asignan después en **Gestionar equipo**; ahí solo el gestor es obligatorio.
+- Sigue siendo obligatoria la estructura inicial (objetivo, actividad y tarea).
+  La tarea inicial se crea sin trabajadores (las reglas ya aceptan
+  `assignedUserIds` vacío); al editarla se le asignan.
+
+**Eliminar obra (solo Admin, borrado lógico)**
+
+- En el detalle de la obra, Admin tiene **Eliminar obra** (con confirmación).
+  La obra queda con `isDeleted`, `deletedAt` y `deletedBy`; no se borra
+  ningún dato (tareas, reportes, fotos, finanzas, historial).
+- Desaparece para todos: Gestor y Supervisor (las reglas les niegan la obra y
+  su estructura), trabajadores (la Function borra sus `worker_task_views`),
+  cliente (`client_projects.isDeleted` y regla) y los recordatorios de
+  vencimiento.
+- Admin las ve en **Obras → Eliminadas** y puede **Restaurar obra**; al
+  restaurar se regeneran las vistas de los trabajadores.
+- El borrado físico de `projects` queda bloqueado en las reglas.
+
+Despliegue (lo ejecuta el usuario):
+
+```bash
+npm --prefix functions ci
+firebase deploy --only firestore:rules,functions
+```
+
+Validación manual:
+
+1. Admin → Nueva obra: ver los `*`, cambiar fechas y comprobar los días
+   hábiles (p. ej. 30/03/2026 a 03/04/2026 = 3 días por Semana Santa). Crear
+   la obra eligiendo solo el gestor.
+2. Gestionar equipo: asignar supervisor, cliente y trabajadores después.
+3. Eliminar la obra: ya no aparece para Gestor, Supervisor, Trabajador ni
+   Cliente; Admin la ve en **Eliminadas** y la restaura.

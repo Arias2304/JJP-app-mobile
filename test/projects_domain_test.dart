@@ -161,10 +161,36 @@ void main() {
         () => expect(draft(tasks: const []).validate(), isNotNull));
     test('obra con tarea válida funciona',
         () => expect(draft().validate(), isNull));
-    test('sin supervisor, cliente o trabajador falla', () {
-      expect(draft(supervisor: '').validate(), isNotNull);
-      expect(draft(clients: const []).validate(), isNotNull);
-      expect(draft(workers: const []).validate(), isNotNull);
+    test('sin gestor falla', () {
+      expect(draft(manager: '').validate(), isNotNull);
+    });
+    test('supervisor, clientes y trabajadores se asignan después', () {
+      expect(
+          draft(
+              supervisor: '',
+              clients: const [],
+              workers: const [],
+              tasks: [
+                TaskDraft(
+                    title: 'Tarea',
+                    description: 'Descripción',
+                    assignedUserIds: const [],
+                    priority: TaskPriority.medium,
+                    dueDate: DateTime(2026, 1, 3))
+              ]).validate(),
+          isNull);
+    });
+    test('tarea inicial sin título o descripción falla', () {
+      expect(
+          draft(tasks: [
+            TaskDraft(
+                title: ' ',
+                description: 'D',
+                assignedUserIds: const [],
+                priority: TaskPriority.low,
+                dueDate: DateTime(2026, 1, 3))
+          ]).validate(),
+          isNotNull);
     });
     test('no permite trabajador ajeno a la obra ni fecha final anterior', () {
       expect(

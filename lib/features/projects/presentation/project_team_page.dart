@@ -65,11 +65,11 @@ class _ProjectTeamPageState extends ConsumerState<ProjectTeamPage> {
         padding: const EdgeInsets.all(18),
         children: [
           const Text(
-              'Una obra debe conservar un gestor, supervisor, clientes y trabajadores activos.'),
+              'El gestor es obligatorio. Supervisor, clientes y trabajadores se pueden asignar cuando se definan.'),
           const SizedBox(height: 18),
           DropdownButtonFormField<String>(
             initialValue: _manager?.isEmpty ?? true ? null : _manager,
-            decoration: const InputDecoration(labelText: 'GESTOR'),
+            decoration: const InputDecoration(labelText: 'GESTOR *'),
             items: managers
                 .map((u) => DropdownMenuItem(value: u.uid, child: Text(u.fullName)))
                 .toList(),
@@ -77,7 +77,7 @@ class _ProjectTeamPageState extends ConsumerState<ProjectTeamPage> {
           ),
           const SizedBox(height: 14),
           DropdownButtonFormField<String>(
-            initialValue: _supervisor,
+            initialValue: _supervisor?.isEmpty ?? true ? null : _supervisor,
             decoration: const InputDecoration(labelText: 'SUPERVISOR'),
             items: supervisors
                 .map((u) =>

@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../core/errors/app_error_mapper.dart';
+import '../../../core/utils/colombian_business_days.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_error_state.dart';
 import '../../../shared/widgets/app_loader.dart';
@@ -40,10 +41,17 @@ class ProjectsPage extends ConsumerStatefulWidget {
 class _ProjectsPageState extends ConsumerState<ProjectsPage> {
   String _query = '';
   ProjectStatus? _filter;
+  bool _showDeleted = false;
   @override
   Widget build(BuildContext context) {
-    final projects = ref.watch(projectsProvider);
     final user = ref.watch(currentUserProvider);
+    final isAdmin = user?.role == UserRole.admin;
+    final deleted = isAdmin
+        ? ref.watch(deletedProjectsProvider).valueOrNull ?? const <Project>[]
+        : const <Project>[];
+    final projects = _showDeleted && isAdmin
+        ? ref.watch(deletedProjectsProvider)
+        : ref.watch(projectsProvider);
     return AppNavigationScaffold(
         body: projects.when(
             loading: () => const AppLoader(),
@@ -51,7 +59,7 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
             data: (items) {
               final shown = items
                   .where((p) =>
-                      (_filter == null || p.status == _filter) &&
+                      (_showDeleted || _filter == null || p.status == _filter) &&
                       ('${p.name} ${p.address} ${p.projectNumber}'
                           .toLowerCase()
                           .contains(_query.toLowerCase())))
@@ -82,18 +90,39 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
                         scrollDirection: Axis.horizontal,
                         child: Row(children: [
                           _FilterChip(
-                              'Todas · ${items.length}',
-                              _filter == null,
-                              () => setState(() => _filter = null)),
+                              _showDeleted
+                                  ? 'Todas'
+                                  : 'Todas · ${items.length}',
+                              !_showDeleted && _filter == null,
+                              () => setState(() {
+                                    _filter = null;
+                                    _showDeleted = false;
+                                  })),
                           ...ProjectStatus.values.map((s) => _FilterChip(
                               s.label,
-                              _filter == s,
-                              () => setState(() => _filter = s)))
+                              !_showDeleted && _filter == s,
+                              () => setState(() {
+                                    _filter = s;
+                                    _showDeleted = false;
+                                  }))),
+                          if (isAdmin)
+                            _FilterChip(
+                                'Eliminadas · ${deleted.length}',
+                                _showDeleted,
+                                () => setState(() => _showDeleted = true)),
                         ])),
+                    if (_showDeleted)
+                      const Padding(
+                          padding: EdgeInsets.only(top: 8),
+                          child: Text(
+                              'Estas obras están ocultas para todos los usuarios. Sus datos se conservan y puedes restaurarlas desde el detalle.',
+                              style: TextStyle(
+                                  color: AppColors.muted, fontSize: 12))),
                     const SizedBox(height: 4),
                     if (shown.isEmpty)
-                      const _EmptyState(
-                          'No hay obras que coincidan con los filtros.')
+                      _EmptyState(_showDeleted
+                          ? 'No hay obras eliminadas.'
+                          : 'No hay obras que coincidan con los filtros.')
                     else
                       ...shown.map((project) => _ProjectCard(project: project)),
                   ]);
@@ -242,11 +271,7 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
   DateTime _start = DateTime.now(),
       _end = DateTime.now().add(const Duration(days: 90)),
       _due = DateTime.now().add(const Duration(days: 7));
-  String? _supervisor;
   String? _manager;
-  final _clients = <String>{};
-  final _workers = <String>{};
-  final _taskWorkers = <String>{};
   TaskPriority _priority = TaskPriority.medium;
   @override
   void dispose() {
@@ -270,23 +295,21 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
 
   @override
   Widget build(BuildContext context) {
-    final supervisors = ref.watch(activeUsersProvider(UserRole.supervisor));
+    // Al crear la obra solo se elige el gestor. Supervisor, clientes y
+    // trabajadores se asignan después desde "Gestionar equipo".
     final managers = ref.watch(activeUsersProvider(UserRole.manager));
-    final clients = ref.watch(activeUsersProvider(UserRole.client));
-    final workers = ref.watch(activeUsersProvider(UserRole.worker));
     final action = ref.watch(projectActionProvider);
     return Scaffold(
         appBar: AppBar(title: const Text('Nueva obra')),
-        body: supervisors.isLoading ||
-                managers.isLoading ||
-                clients.isLoading ||
-                workers.isLoading
+        body: managers.isLoading
             ? const AppLoader()
             : Form(
                 key: _form,
                 child: ListView(padding: const EdgeInsets.all(18), children: [
                   Text('Registra un proyecto en JJP Ingeniería',
                       style: Theme.of(context).textTheme.bodySmall),
+                  const SizedBox(height: 6),
+                  const _RequiredFieldsNote(),
                   const SizedBox(height: 18),
                   _numericField(_number, 'NÚMERO DE OBRA'),
                   _field(_name, 'NOMBRE DE LA OBRA'),
@@ -294,17 +317,18 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
                   _field(_address, 'DIRECCIÓN'),
                   _field(_city, 'CIUDAD'),
                   _DateRow(
-                      label: 'Inicio',
+                      label: 'Inicio *',
                       value: _start,
                       onChanged: (d) => setState(() => _start = d)),
                   _DateRow(
-                      label: 'Finalización estimada',
+                      label: 'Finalización estimada *',
                       value: _end,
                       onChanged: (d) => setState(() => _end = d)),
+                  _BusinessDaysInfo(start: _start, end: _end),
                   const _FormHeading('Gestor'),
                   DropdownButtonFormField<String>(
                       initialValue: _manager,
-                      decoration: const InputDecoration(labelText: 'GESTOR'),
+                      decoration: const InputDecoration(labelText: 'GESTOR *'),
                       items: (managers.valueOrNull ?? [])
                           .map((u) => DropdownMenuItem(
                               value: u.uid, child: Text(u.fullName)))
@@ -312,31 +336,12 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
                       onChanged: (v) => setState(() => _manager = v),
                       validator: (v) =>
                           v == null ? 'Selecciona un gestor' : null),
-                  const _FormHeading('Supervisor'),
-                  DropdownButtonFormField<String>(
-                      initialValue: _supervisor,
-                      decoration:
-                          const InputDecoration(labelText: 'SUPERVISOR'),
-                      items: (supervisors.valueOrNull ?? [])
-                          .map((u) => DropdownMenuItem(
-                              value: u.uid, child: Text(u.fullName)))
-                          .toList(),
-                      onChanged: (v) => setState(() => _supervisor = v),
-                      validator: (v) =>
-                          v == null ? 'Selecciona un supervisor' : null),
-                  _PersonSelector(
-                      title: 'Clientes (mínimo uno)',
-                      users: clients.valueOrNull ?? [],
-                      selected: _clients,
-                      onChanged: () => setState(() {})),
-                  _PersonSelector(
-                      title: 'Trabajadores (mínimo uno)',
-                      users: workers.valueOrNull ?? [],
-                      selected: _workers,
-                      onChanged: () => setState(() {
-                            _taskWorkers
-                                .removeWhere((id) => !_workers.contains(id));
-                          })),
+                  const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Text(
+                          'El supervisor, los clientes y los trabajadores se asignan después desde "Gestionar equipo".',
+                          style:
+                              TextStyle(color: AppColors.muted, fontSize: 12))),
                   const _FormHeading('Estructura inicial obligatoria'),
                   _field(_objectiveTitle, 'OBJETIVO'),
                   _field(_objectiveDescription, 'DESCRIPCIÓN DEL OBJETIVO',
@@ -348,19 +353,18 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
                   _field(_taskTitle, 'TÍTULO DE LA TAREA'),
                   _field(_taskDescription, 'DESCRIPCIÓN', lines: 3),
                   _DateRow(
-                      label: 'Fecha límite',
+                      label: 'Fecha límite *',
                       value: _due,
                       onChanged: (d) => setState(() => _due = d)),
                   _PrioritySelector(
                       value: _priority,
                       onChanged: (p) => setState(() => _priority = p)),
-                  _PersonSelector(
-                      title: 'Trabajadores asignados a la tarea',
-                      users: (workers.valueOrNull ?? [])
-                          .where((u) => _workers.contains(u.uid))
-                          .toList(),
-                      selected: _taskWorkers,
-                      onChanged: () => setState(() {})),
+                  const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Text(
+                          'Los trabajadores de la tarea se asignan cuando la obra tenga equipo.',
+                          style:
+                              TextStyle(color: AppColors.muted, fontSize: 12))),
                   if (action.hasError) _ErrorText('${action.error}'),
                   const SizedBox(height: 10),
                   FilledButton(
@@ -381,9 +385,6 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
         startDate: _start,
         estimatedEndDate: _end,
         managerId: _manager ?? '',
-        supervisorId: _supervisor ?? '',
-        clientIds: _clients.toList(),
-        workerIds: _workers.toList(),
         // New projects do not write projects.budgetAmount. Financial values
         // are configured separately in project_financials.
         initialObjective: ProjectObjectiveDraft(
@@ -395,7 +396,7 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
           TaskDraft(
               title: _taskTitle.text,
               description: _taskDescription.text,
-              assignedUserIds: _taskWorkers.toList(),
+              assignedUserIds: const [],
               priority: _priority,
               dueDate: _due)
         ]);
@@ -417,10 +418,16 @@ class ProjectDetailPage extends ConsumerWidget {
         data: (item) {
           if (item == null)
             return const Scaffold(body: _EmptyState('La obra ya no existe.'));
-          final editable =
-              user != null && ProjectPolicy.canEditProject(user, item);
-          final canManageTeam =
-              user != null && ProjectPolicy.canManageProjectTeam(user, item);
+          final isAdmin = user?.role == UserRole.admin;
+          if (item.isDeleted && !isAdmin)
+            return const Scaffold(
+                body: _EmptyState('Esta obra fue eliminada.'));
+          final editable = user != null &&
+              !item.isDeleted &&
+              ProjectPolicy.canEditProject(user, item);
+          final canManageTeam = user != null &&
+              !item.isDeleted &&
+              ProjectPolicy.canManageProjectTeam(user, item);
           return Scaffold(
               appBar: AppBar(
                   leading: IconButton(
@@ -447,10 +454,105 @@ class ProjectDetailPage extends ConsumerWidget {
                       IconButton(
                           onPressed: () =>
                               context.push('/projects/$projectId/edit'),
-                          icon: const Icon(Icons.edit_outlined))
+                          icon: const Icon(Icons.edit_outlined)),
+                    if (isAdmin && !item.isDeleted)
+                      IconButton(
+                          onPressed: () => _confirmDelete(context, ref, item),
+                          tooltip: 'Eliminar obra',
+                          icon: const Icon(Icons.delete_outline))
                   ]),
-              body: _ProjectDetailBody(project: item, editable: editable));
+              body: item.isDeleted
+                  ? _DeletedProjectBody(project: item)
+                  : _ProjectDetailBody(project: item, editable: editable));
         });
+  }
+}
+
+Future<void> _confirmDelete(
+    BuildContext context, WidgetRef ref, Project project) async {
+  final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+              title: const Text('Eliminar obra'),
+              content: Text(
+                  '¿Eliminar la obra ${project.projectNumber} · ${project.name}?\n\n'
+                  'Dejará de verse para gestor, supervisor, trabajadores y cliente. '
+                  'Sus datos (tareas, reportes, fotos y finanzas) se conservan y '
+                  'podrás restaurarla desde Obras › Eliminadas.'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    child: const Text('Cancelar')),
+                FilledButton(
+                    style: FilledButton.styleFrom(
+                        backgroundColor: AppColors.danger),
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
+                    child: const Text('Eliminar')),
+              ]));
+  if (confirmed != true || !context.mounted) return;
+  final ok = await ref.read(projectActionProvider.notifier).softDelete(project);
+  if (!context.mounted) return;
+  if (ok) {
+    ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Obra eliminada. Puedes restaurarla.')));
+    context.go('/projects');
+  } else {
+    final error = ref.read(projectActionProvider).error;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(error == null
+            ? 'No fue posible eliminar la obra.'
+            : AppErrorMapper.message(error))));
+  }
+}
+
+/// Vista de Admin para una obra eliminada: datos básicos y opción de restaurar.
+class _DeletedProjectBody extends ConsumerWidget {
+  const _DeletedProjectBody({required this.project});
+  final Project project;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final action = ref.watch(projectActionProvider);
+    final deletedAt = project.deletedAt?.toDate();
+    return ListView(padding: const EdgeInsets.all(18), children: [
+      AppCard(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Row(children: [
+          Icon(Icons.delete_outline, color: AppColors.danger),
+          SizedBox(width: 8),
+          Text('Obra eliminada',
+              style: TextStyle(
+                  fontWeight: FontWeight.w800, color: AppColors.danger)),
+        ]),
+        const SizedBox(height: 8),
+        Text(
+            'Está oculta para todos los usuarios. Sus datos se conservan.${deletedAt == null ? '' : ' Eliminada el ${_date(deletedAt)}.'}',
+            style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+      ])),
+      const _FormHeading('Información de obra'),
+      AppCard(
+          child: Column(children: [
+        _InfoRow('Obra', project.projectNumber),
+        _InfoRow('Conjunto', project.complexName),
+        _InfoRow('Dirección', '${project.address}, ${project.city}'),
+        _InfoRow('Inicio', _date(project.startDate)),
+        _InfoRow('Entrega estimada', _date(project.estimatedEndDate)),
+      ])),
+      if (action.hasError) _ErrorText('${action.error}'),
+      const SizedBox(height: 16),
+      FilledButton.icon(
+          onPressed: action.isLoading
+              ? null
+              : () async {
+                  final ok = await ref
+                      .read(projectActionProvider.notifier)
+                      .restore(project);
+                  if (context.mounted && ok)
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                        content: Text('Obra restaurada.')));
+                },
+          icon: const Icon(Icons.restore),
+          label: Text(action.isLoading ? 'Restaurando...' : 'Restaurar obra')),
+    ]);
   }
 }
 
@@ -517,8 +619,12 @@ class _ProjectDetailBody extends ConsumerWidget {
         _InfoRow('Entrega estimada', _date(project.estimatedEndDate)),
         // budgetAmount is legacy and intentionally not displayed: its meaning
         // cannot be classified as internal or commercial safely.
-        _InfoRow('Supervisor',
-            profiles[project.supervisorId]?.fullName ?? project.supervisorId),
+        _InfoRow(
+            'Supervisor',
+            project.supervisorId.isEmpty
+                ? 'Pendiente de asignación'
+                : profiles[project.supervisorId]?.fullName ??
+                    project.supervisorId),
         if (user?.role == UserRole.admin)
           _InfoRow(
               'Gestor',
@@ -725,6 +831,8 @@ class _ProjectEditPageState extends ConsumerState<ProjectEditPage> {
         body: Form(
             key: _form,
             child: ListView(padding: const EdgeInsets.all(18), children: [
+              const _RequiredFieldsNote(),
+              const SizedBox(height: 14),
               if (user.role == UserRole.admin)
                 _numericField(_number, 'NÚMERO DE OBRA'),
               _field(_name, 'NOMBRE DE LA OBRA'),
@@ -732,13 +840,15 @@ class _ProjectEditPageState extends ConsumerState<ProjectEditPage> {
               _field(_address, 'DIRECCIÓN'),
               _field(_city, 'CIUDAD'),
               _DateRow(
-                  label: 'Inicio',
+                  label: 'Inicio *',
                   value: _start!,
                   onChanged: (d) => setState(() => _start = d)),
               _DateRow(
-                  label: 'Finalización estimada',
+                  label: 'Finalización estimada *',
                   value: _end!,
                   onChanged: (d) => setState(() => _end = d)),
+              _BusinessDaysInfo(start: _start!, end: _end!),
+              const SizedBox(height: 12),
               DropdownButtonFormField<ProjectStatus>(
                   initialValue: _status ?? project.status,
                   decoration: const InputDecoration(labelText: 'ESTADO'),
@@ -1606,7 +1716,7 @@ Widget _field(TextEditingController controller, String label,
             controller: controller,
             maxLines: lines,
             keyboardType: keyboard,
-            decoration: InputDecoration(labelText: label),
+            decoration: InputDecoration(labelText: '$label *'),
             validator: (v) => v == null || v.trim().isEmpty
                 ? 'Este campo es obligatorio'
                 : null));
@@ -1617,7 +1727,7 @@ Widget _numericField(TextEditingController controller, String label) => Padding(
         controller: controller,
         keyboardType: TextInputType.number,
         inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-        decoration: InputDecoration(labelText: label),
+        decoration: InputDecoration(labelText: '$label *'),
         validator: (value) {
           if (value == null || value.isEmpty)
             return 'Este campo es obligatorio';
@@ -1676,6 +1786,50 @@ class _CurrencyInputFormatter extends TextInputFormatter {
     final text = groups.reversed.join('.');
     return TextEditingValue(
         text: text, selection: TextSelection.collapsed(offset: text.length));
+  }
+}
+
+/// Indica cómo se marcan los campos obligatorios en los formularios de obra.
+class _RequiredFieldsNote extends StatelessWidget {
+  const _RequiredFieldsNote();
+  @override
+  Widget build(BuildContext context) => const Text(
+      'Los campos marcados con * son obligatorios.',
+      style: TextStyle(color: AppColors.muted, fontSize: 12));
+}
+
+/// Duración de la obra en días hábiles de Colombia (lunes a viernes, sin
+/// festivos), contando la fecha de inicio y la de finalización.
+class _BusinessDaysInfo extends StatelessWidget {
+  const _BusinessDaysInfo({required this.start, required this.end});
+  final DateTime start, end;
+  @override
+  Widget build(BuildContext context) {
+    final invalid = DateUtils.dateOnly(end).isBefore(DateUtils.dateOnly(start));
+    final days = ColombianBusinessDays.count(start, end);
+    return Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+                color: invalid ? const Color(0xFFFDECEC) : AppColors.soft,
+                borderRadius: BorderRadius.circular(10)),
+            child: Row(children: [
+              Icon(invalid ? Icons.error_outline : Icons.event_available,
+                  size: 18,
+                  color: invalid ? AppColors.danger : AppColors.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                  child: Text(
+                      invalid
+                          ? 'La finalización no puede ser anterior al inicio.'
+                          : 'Duración: $days ${days == 1 ? 'día hábil' : 'días hábiles'} (lunes a viernes, sin festivos)',
+                      style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: invalid ? AppColors.danger : null))),
+            ])));
   }
 }
 

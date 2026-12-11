@@ -4,7 +4,7 @@ import {DocumentReference, FieldPath, FieldValue, getFirestore} from "firebase-a
 import {getMessaging} from "firebase-admin/messaging";
 import {getStorage} from "firebase-admin/storage";
 import * as logger from "firebase-functions/logger";
-import {onDocumentCreated, onDocumentWritten} from "firebase-functions/v2/firestore";
+import {onDocumentCreated, onDocumentUpdated, onDocumentWritten} from "firebase-functions/v2/firestore";
 import {HttpsError, onCall} from "firebase-functions/v2/https";
 import {onSchedule} from "firebase-functions/v2/scheduler";
 
@@ -64,7 +64,9 @@ async function syncWorkerTaskViews(taskId: string, data?: Record<string, unknown
     typeof data.activityId === "string"
       ? db.collection("project_activities").doc(data.activityId).get() : Promise.resolve(null),
   ]);
-  const workers = [...new Set(data.assignedUserIds.filter((id): id is string => typeof id === "string" && id.length > 0))];
+  // Obra eliminada (borrado lógico): el trabajador deja de ver sus tareas.
+  const projectDeleted = project.data()?.isDeleted === true;
+  const workers = projectDeleted ? [] : [...new Set(data.assignedUserIds.filter((id): id is string => typeof id === "string" && id.length > 0))];
   const desired = new Set(workers.map((workerId) => `${workerId}_${taskId}`));
   current.docs.filter((doc) => !desired.has(doc.id)).forEach((doc) => batch.delete(doc.ref));
   for (const workerId of workers) {
@@ -89,6 +91,24 @@ export const syncWorkerTaskViewsOnWrite = onDocumentWritten(
   {document: "tasks/{taskId}", region},
   async (event) => syncWorkerTaskViews(event.params.taskId, event.data?.after.exists
     ? event.data.after.data() : undefined),
+);
+
+/**
+ * Al eliminar o restaurar una obra (isDeleted) se recalculan las vistas de
+ * trabajador de todas sus tareas: se borran al eliminar y vuelven al restaurar.
+ */
+export const syncWorkerTaskViewsOnProjectDeletion = onDocumentUpdated(
+  {document: "projects/{projectId}", region},
+  async (event) => {
+    const before = event.data?.before.data()?.isDeleted === true;
+    const after = event.data?.after.data()?.isDeleted === true;
+    if (before === after) return;
+    const tasks = await getFirestore().collection("tasks")
+      .where("projectId", "==", event.params.projectId).get();
+    for (const task of tasks.docs) {
+      await syncWorkerTaskViews(task.id, task.data());
+    }
+  },
 );
 
 /**
@@ -294,10 +314,21 @@ async function processDeadlineCollection(collection: "tasks" | "operational_task
   const query = await db.collection(collection)
     .where("dueDate", ">=", new Date(now.getTime() - 48 * hourMs))
     .where("dueDate", "<=", new Date(now.getTime() + 25 * hourMs)).get();
+  // Las tareas de obras eliminadas (borrado lógico) no generan recordatorios.
+  const deletedProjects = new Map<string, boolean>();
+  async function projectDeleted(projectId: unknown): Promise<boolean> {
+    if (typeof projectId !== "string" || projectId.length === 0) return false;
+    if (!deletedProjects.has(projectId)) {
+      const project = await db.collection("projects").doc(projectId).get();
+      deletedProjects.set(projectId, project.data()?.isDeleted === true);
+    }
+    return deletedProjects.get(projectId)!;
+  }
   for (const snapshot of query.docs) {
     const data = snapshot.data();
     const due = timestampDate(data.dueDate);
     if (!due || isTerminalDeadlineStatus(data.status, source)) continue;
+    if (await projectDeleted(data.projectId)) continue;
     const type = eligibleReminder(due, now);
     if (!type) continue;
     const recipients = source === "projectTask"
