@@ -52,12 +52,14 @@ class _TaskEditPageState extends ConsumerState<TaskEditPage> {
     final workers =
         ref.watch(activeUsersProvider(UserRole.worker)).valueOrNull ?? [];
     final isAdmin = actor?.role == UserRole.admin;
-    final payment = isAdmin ? ref.watch(taskPaymentProvider(widget.taskId)) : null;
+    // El Supervisor solo cambia el trabajador responsable.
+    final onlyWorkers = actor?.role == UserRole.supervisor;
+    final payment =
+        isAdmin ? ref.watch(taskPaymentProvider(widget.taskId)) : null;
     if (project == null ||
         task == null ||
         actor == null ||
-        (payment?.isLoading ?? false))
-      return const Scaffold(body: AppLoader());
+        (payment?.isLoading ?? false)) return const Scaffold(body: AppLoader());
     if (!ProjectPolicy.canManageTasks(actor, project))
       return const Scaffold(
           body:
@@ -91,39 +93,48 @@ class _TaskEditPageState extends ConsumerState<TaskEditPage> {
       body: Form(
         key: _form,
         child: ListView(padding: const EdgeInsets.all(18), children: [
-          _textField(_title, 'TÍTULO'),
-          _textField(_description, 'DESCRIPCIÓN', lines: 4),
-          OutlinedButton.icon(
-            onPressed: () async {
-              final date = await showDatePicker(
-                  context: context,
-                  initialDate: _due,
-                  firstDate: DateTime(2020),
-                  lastDate: DateTime(2100));
-              if (date != null) setState(() => _due = date);
-            },
-            icon: const Icon(Icons.calendar_today_outlined),
-            label: Text('Fecha límite: ${_date(_due)}'),
-          ),
-          _SchedulePicker(
-              label: 'Inicio programado (opcional)',
-              value: _scheduledStart,
-              onChanged: (value) => setState(() => _scheduledStart = value)),
-          _SchedulePicker(
-              label: 'Fin programado (opcional)',
-              value: _scheduledEnd,
-              onChanged: (value) => setState(() => _scheduledEnd = value)),
-          const SizedBox(height: 12),
-          Wrap(
-              spacing: 7,
-              children: TaskPriority.values
-                  .map((priority) => ChoiceChip(
-                      label: Text(priority.label),
-                      selected: priority == _priority,
-                      onSelected: (_) => setState(() => _priority = priority)))
-                  .toList()),
+          if (onlyWorkers) ...[
+            Text(task.title, style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 6),
+            const Text(
+                'Como supervisor puedes cambiar el trabajador responsable de la tarea.',
+                style: TextStyle(color: AppColors.muted, fontSize: 12)),
+          ] else ...[
+            _textField(_title, 'TÍTULO'),
+            _textField(_description, 'DESCRIPCIÓN', lines: 4),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final date = await showDatePicker(
+                    context: context,
+                    initialDate: _due,
+                    firstDate: DateTime(2020),
+                    lastDate: DateTime(2100));
+                if (date != null) setState(() => _due = date);
+              },
+              icon: const Icon(Icons.calendar_today_outlined),
+              label: Text('Fecha límite: ${_date(_due)}'),
+            ),
+            _SchedulePicker(
+                label: 'Inicio programado (opcional)',
+                value: _scheduledStart,
+                onChanged: (value) => setState(() => _scheduledStart = value)),
+            _SchedulePicker(
+                label: 'Fin programado (opcional)',
+                value: _scheduledEnd,
+                onChanged: (value) => setState(() => _scheduledEnd = value)),
+            const SizedBox(height: 12),
+            Wrap(
+                spacing: 7,
+                children: TaskPriority.values
+                    .map((priority) => ChoiceChip(
+                        label: Text(priority.label),
+                        selected: priority == _priority,
+                        onSelected: (_) =>
+                            setState(() => _priority = priority)))
+                    .toList()),
+          ],
           const SizedBox(height: 22),
-          Text('Trabajadores asignados',
+          Text('Trabajador responsable',
               style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
           Wrap(
@@ -158,8 +169,7 @@ class _TaskEditPageState extends ConsumerState<TaskEditPage> {
             onPressed: action.isLoading
                 ? null
                 : () async {
-                    if (!_form.currentState!.validate())
-                      return;
+                    if (!_form.currentState!.validate()) return;
                     final ok = await ref
                         .read(projectActionProvider.notifier)
                         .updateTask(
@@ -176,9 +186,9 @@ class _TaskEditPageState extends ConsumerState<TaskEditPage> {
                                 objectives: const [],
                                 hiddenFromManagers:
                                     !(_adminOptions?.visibleToManagers ?? true),
-                                hiddenFromSupervisors: !(_adminOptions
-                                        ?.visibleToSupervisors ??
-                                    true),
+                                hiddenFromSupervisors:
+                                    !(_adminOptions?.visibleToSupervisors ??
+                                        true),
                                 workerPayAmount: _adminOptions?.payAmount),
                             selectable.map((worker) => worker.uid).toList());
                     if (!context.mounted || !ok) return;

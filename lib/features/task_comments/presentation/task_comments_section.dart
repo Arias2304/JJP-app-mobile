@@ -21,6 +21,7 @@ class TaskCommentsSection extends ConsumerWidget {
     if (user == null || user.role == UserRole.client) return const SizedBox();
     final threads = ref.watch(taskCommentThreadsProvider(task.id));
     final canCreate = user.role == UserRole.supervisor ||
+        user.role == UserRole.manager ||
         (user.role == UserRole.worker &&
             task.assignedUserIds.contains(user.uid));
     return Padding(
@@ -42,11 +43,12 @@ class TaskCommentsSection extends ConsumerWidget {
           loading: () => const Padding(
               padding: EdgeInsets.all(18), child: CircularProgressIndicator()),
           error: (error, _) => AppCard(
-              child: Text('No fue posible cargar los comentarios.\n${AppErrorMapper.message(error)}',
+              child: Text(
+                  'No fue posible cargar los comentarios.\n${AppErrorMapper.message(error)}',
                   style: const TextStyle(color: AppColors.danger))),
           data: (items) => items.isEmpty
               ? const AppCard(
-                  child: Text('AÃºn no hay comentarios ni dudas en esta tarea.',
+                  child: Text('Aún no hay comentarios ni dudas en esta tarea.',
                       style: TextStyle(color: AppColors.muted)))
               : Column(
                   children: items
@@ -91,7 +93,7 @@ class _ThreadCard extends ConsumerWidget {
                   maxLines: 3, overflow: TextOverflow.ellipsis),
               const SizedBox(height: 8),
               Text(
-                'Dirigido a: ${_roleLabel(thread.targetRole)} Â· ${_dateTime(thread.createdAt)}',
+                'Dirigido a: ${_roleLabel(thread.targetRole)} · ${_dateTime(thread.createdAt)}',
                 style: const TextStyle(fontSize: 11, color: AppColors.muted),
               ),
               const SizedBox(height: 5),
@@ -136,11 +138,12 @@ class _ThreadSheetState extends ConsumerState<_ThreadSheet> {
         builder: (context, scrollController) => comments.when(
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (error, _) => Center(
-              child: Text('No fue posible abrir el hilo.\n${AppErrorMapper.message(error)}')),
+              child: Text(
+                  'No fue posible abrir el hilo.\n${AppErrorMapper.message(error)}')),
           data: (items) {
             if (items.isEmpty) {
               return const Center(
-                  child: Text('El hilo ya no estÃ¡ disponible.'));
+                  child: Text('El hilo ya no está disponible.'));
             }
             final root = items.firstWhere((item) => item.isRoot,
                 orElse: () => items.first);
@@ -148,6 +151,7 @@ class _ThreadSheetState extends ConsumerState<_ThreadSheet> {
                 root.status != TaskCommentStatus.closed &&
                 ((user.role == UserRole.worker && root.authorId == user.uid) ||
                     user.role == UserRole.supervisor ||
+                    user.role == UserRole.manager ||
                     user.role == UserRole.admin);
             final canEscalate = user?.role == UserRole.supervisor &&
                 root.targetRole == 'supervisor' &&
@@ -160,7 +164,7 @@ class _ThreadSheetState extends ConsumerState<_ThreadSheet> {
                 padding: const EdgeInsets.fromLTRB(18, 14, 10, 8),
                 child: Row(children: [
                   Expanded(
-                      child: Text('ConversaciÃ³n',
+                      child: Text('Conversación',
                           style: Theme.of(context).textTheme.titleLarge)),
                   _StatusBadge(root.status),
                   IconButton(
@@ -263,7 +267,7 @@ class _ThreadSheetState extends ConsumerState<_ThreadSheet> {
                 const Padding(
                     padding: EdgeInsets.all(18),
                     child: Text(
-                        'Este hilo estÃ¡ cerrado. Solo permanece disponible para consulta.',
+                        'Este hilo está cerrado. Solo permanece disponible para consulta.',
                         style: TextStyle(color: AppColors.muted))),
             ]);
           },
@@ -414,7 +418,7 @@ void _showResult(BuildContext context, bool ok, String success) {
   final message = ok
       ? success
       : state.whenOrNull(error: (error, _) => AppErrorMapper.message(error)) ??
-          'No fue posible completar la acciÃ³n.';
+          'No fue posible completar la acción.';
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
 }
 

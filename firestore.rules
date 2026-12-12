@@ -50,6 +50,14 @@ service cloud.firestore {
         'completedAt', 'completedBy', 'updatedAt'
       ]);
     }
+    // En una tarea, el Supervisor solo cambia el trabajador responsable y el
+    // estado (terminar/cancelar); titulo, fechas y prioridad son de
+    // Admin/Gestor (QA 2026-12-12).
+    function supervisorTaskFieldsUnchanged(before, after) {
+      return after.diff(before).affectedKeys().hasOnly([
+        'status', 'assignedUserIds', 'completedAt', 'completedBy', 'updatedAt'
+      ]);
+    }
     function validInternalWeight(data) {
       return !('weight' in data) || (data.weight is number && data.weight > 0 && data.weight <= 100);
     }
@@ -165,6 +173,12 @@ service cloud.firestore {
       return hasRole('supervisor')
         && isSupervisor(task(taskId).data.projectId);
     }
+    // Igual que isSupervisorForTask, para consultas del Gestor por taskId
+    // (p. ej. al aprobar un avance).
+    function isManagerForTask(taskId) {
+      return hasRole('manager')
+        && isManager(task(taskId).data.projectId);
+    }
     function threadRoot(threadId) {
       return get(/databases/$(database)/documents/task_comments/$(threadId));
     }
@@ -185,7 +199,7 @@ service cloud.firestore {
         && data.threadId is string
         && (data.parentCommentId == null || data.parentCommentId is string)
         && data.authorId is string
-        && data.authorRole in ['admin', 'supervisor', 'worker']
+        && data.authorRole in ['admin', 'manager', 'supervisor', 'worker']
         && data.message is string
         && data.message.size() > 0
         && data.message.size() <= 2000
@@ -405,8 +419,10 @@ service cloud.firestore {
     // Safe public projection. It contains only client-facing project identity,
     // place and dates; membership remains exclusively in project_members.
     match /client_projects/{projectId} {
+      // El worker asignado también lee esta ficha básica (sin valores) para
+      // ver la obra en "Mis tareas" aunque aún no tenga tareas.
       allow read: if isAdmin() || isManager(projectId)
-        || (isClient(projectId) && notDeleted(resource.data));
+        || ((isClient(projectId) || isWorker(projectId)) && notDeleted(resource.data));
       allow create, update: if isAdmin()
         && request.resource.data.projectId == projectId
         && request.resource.data.keys().hasOnly([
@@ -502,6 +518,34 @@ service cloud.firestore {
         && request.resource.data.title is string
         && (request.resource.data.description == null || request.resource.data.description is string)
         && request.resource.data.order is int
+        && request.resource.data.isPublished is bool
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Avance por actividades para el cliente: copia que escribe solo el
+    // Admin (títulos, orden y el % que decidió mostrar), sin valores, pesos
+    // ni cantidades de la cotización. El ID es el de project_activities.
+    match /client_project_activities/{activityId} {
+      allow read: if isAdmin() || isManager(resource.data.projectId)
+        || (isClient(resource.data.projectId) && resource.data.isPublished == true);
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly([
+          'projectId', 'objectiveId', 'objectiveTitle', 'objectiveOrder',
+          'title', 'order', 'progressPercentage', 'isPublished', 'updatedAt'
+        ])
+        && request.resource.data.projectId is string
+        && (resource == null || request.resource.data.projectId == resource.data.projectId)
+        // Despublicar no exige que la actividad siga existiendo (pudo borrarse).
+        && ((resource != null && request.resource.data.isPublished == false)
+          || projectActivity(activityId).data.projectId == request.resource.data.projectId)
+        && request.resource.data.objectiveTitle is string
+        && request.resource.data.title is string
+        && request.resource.data.order is int
+        && request.resource.data.objectiveOrder is int
+        && request.resource.data.progressPercentage is number
+        && request.resource.data.progressPercentage >= 0
+        && request.resource.data.progressPercentage <= 100
         && request.resource.data.isPublished is bool
         && request.resource.data.updatedAt == request.time;
       allow delete: if false;
@@ -675,9 +719,9 @@ service cloud.firestore {
           || ('progressPercentage' in request.resource.data
             && request.resource.data.progressPercentage == 100))
         && (canConfigureInternal(resource.data.projectId) ||
-          (request.resource.data.weight == resource.data.weight
-            && request.resource.data.progressPercentage == resource.data.progressPercentage
-            && supervisorOperationalFieldsUnchanged(resource.data, request.resource.data)))
+          (request.resource.data.get('weight', null) == resource.data.get('weight', null)
+            && request.resource.data.get('progressPercentage', null) == resource.data.get('progressPercentage', null)
+            && supervisorTaskFieldsUnchanged(resource.data, request.resource.data)))
         // Solo Admin decide qué roles ven la tarea.
         && (isAdmin()
           || (request.resource.data.get('hiddenFromManagers', false) == resource.data.get('hiddenFromManagers', false)
@@ -794,6 +838,7 @@ service cloud.firestore {
       allow read: if isAdmin() || isManager(resource.data.projectId)
         || isSupervisor(resource.data.projectId)
         || isSupervisorForTask(resource.data.taskId)
+        || isManagerForTask(resource.data.taskId)
         || isAssignedToTask(resource.data.taskId);
       allow create: if (isAdmin()
           || isSupervisor(request.resource.data.projectId))
@@ -838,6 +883,7 @@ service cloud.firestore {
         || isManager(resource.data.projectId)
         || isSupervisor(resource.data.projectId)
         || isSupervisorForTask(resource.data.taskId)
+        || isManagerForTask(resource.data.taskId)
         || (hasRole('worker') && resource.data.createdBy == request.auth.uid);
       allow create: if hasRole('worker')
         && request.resource.data.keys().hasAll([
@@ -1083,8 +1129,8 @@ service cloud.firestore {
           || (hasRole('worker')
             && request.resource.data.kind in ['question', 'comment', 'reply']
             && isAssignedToTask(request.resource.data.taskId))
-          || (isSupervisor(request.resource.data.projectId)
-            && request.resource.data.kind in ['comment', 'reply', 'escalated'])
+          || ((isSupervisor(request.resource.data.projectId) || isManager(request.resource.data.projectId))
+            && request.resource.data.kind in ['question', 'comment', 'reply', 'escalated'])
           || (isAdmin() && request.resource.data.kind == 'reply')
         );
       allow update, delete: if false;
@@ -1092,17 +1138,22 @@ service cloud.firestore {
 
     match /task_comments/{commentId} {
       // Clientes nunca participan. Los workers leen solo los hilos que ellos
-      // iniciaron; el threadId del comentario raÃ­z es tambiÃ©n su document ID.
+      // iniciaron; el threadId del comentario raíz es también su document ID.
+      // Gestor y supervisor leen los hilos de sus obras (el projectId del
+      // comentario se valida contra la tarea al crearlo). El worker lee sus
+      // propias entradas (lista de hilos: authorId + taskId en la consulta) y
+      // el hilo completo de los que inició (consulta por threadId).
       allow read: if isAdmin()
-        || (task(resource.data.taskId).data.projectId == resource.data.projectId
-          && isSupervisor(resource.data.projectId))
+        || isSupervisor(resource.data.projectId)
+        || isManager(resource.data.projectId)
         || (hasRole('worker')
-          && task(resource.data.taskId).data.projectId == resource.data.projectId
-          && isAssignedToTask(resource.data.taskId)
-          && isThreadOwner(resource.data.threadId));
+          && ((resource.data.authorId == request.auth.uid
+              && isAssignedToTask(resource.data.taskId))
+            || (isThreadOwner(resource.data.threadId)
+              && isAssignedToTask(threadRoot(resource.data.threadId).data.taskId))));
 
-      // Una entrada raÃ­z solo puede abrirse en una tarea existente y con el
-      // destinatario jerÃ¡rquico correcto: worker -> supervisor, supervisor -> admin.
+      // Una entrada raíz solo puede abrirse en una tarea existente y con el
+      // destinatario jerárquico correcto: worker -> supervisor, supervisor -> admin.
       allow create: if commentFieldsAreValid(request.resource.data)
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
@@ -1121,10 +1172,13 @@ service cloud.firestore {
               || (isSupervisor(request.resource.data.projectId)
                 && request.resource.data.authorRole == 'supervisor'
                 && request.resource.data.targetRole == 'admin')
+              || (isManager(request.resource.data.projectId)
+                && request.resource.data.authorRole == 'manager'
+                && request.resource.data.targetRole == 'admin')
             ))
           ||
           // Respuestas y el evento de escalamiento siempre conservan proyecto,
-          // tarea e hilo de la entrada raÃ­z; no se crean conversaciones paralelas.
+          // tarea e hilo de la entrada raíz; no se crean conversaciones paralelas.
           (request.resource.data.parentCommentId is string
             && request.resource.data.threadId == threadRoot(request.resource.data.threadId).data.threadId
             && taskComment(request.resource.data.parentCommentId).data.threadId == request.resource.data.threadId
@@ -1153,6 +1207,11 @@ service cloud.firestore {
                     && request.resource.data.status == 'escalated'
                     && threadRoot(request.resource.data.threadId).data.targetRole == 'supervisor')
                 ))
+              || (isManager(request.resource.data.projectId)
+                && request.resource.data.authorRole == 'manager'
+                && request.resource.data.type == 'reply'
+                && request.resource.data.targetRole in ['worker', 'supervisor', 'admin']
+                && request.resource.data.status == threadRoot(request.resource.data.threadId).data.status)
               || (isAdmin()
                 && request.resource.data.authorRole == 'admin'
                 && request.resource.data.type == 'reply'
@@ -1163,7 +1222,7 @@ service cloud.firestore {
             ))
         );
 
-      // El mensaje y la auditorÃ­a son inmutables. Solo el comentario raÃ­z
+      // El mensaje y la auditoría son inmutables. Solo el comentario raíz
       // recibe cambios de estado/destinatario controlados por supervisor/admin.
       allow update: if resource.data.parentCommentId == null
         && resource.data.status != 'closed'

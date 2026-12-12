@@ -20,7 +20,8 @@ class ClientMilestone {
   final String? description, publishedBy;
   final Timestamp? completedAt, publishedAt;
 
-  factory ClientMilestone.fromFirestore(DocumentSnapshot<Map<String, dynamic>> doc) {
+  factory ClientMilestone.fromFirestore(
+      DocumentSnapshot<Map<String, dynamic>> doc) {
     final data = doc.data() ?? const <String, dynamic>{};
     return ClientMilestone(
       id: doc.id,

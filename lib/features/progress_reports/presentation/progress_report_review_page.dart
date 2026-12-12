@@ -5,6 +5,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/errors/app_error_mapper.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_loader.dart';
+import '../../projects/domain/project.dart';
 import '../../projects/domain/project_task.dart';
 import '../../projects/domain/task_objective.dart';
 import '../../projects/presentation/project_providers.dart';
@@ -121,18 +122,20 @@ class _ReviewPageState extends ConsumerState<ProgressReportReviewPage> {
             scrollDirection: Axis.horizontal,
             itemCount: report.photos.length,
             separatorBuilder: (_, __) => const SizedBox(width: 10),
-            itemBuilder: (_, index) => ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Image.network(report.photos[index].url,
-                  width: 140,
-                  height: 112,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => const SizedBox(
+            itemBuilder: (_, index) => GestureDetector(
+                onTap: () => _openPhoto(context, report.photos[index].url),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.network(report.photos[index].url,
                       width: 140,
-                      child: ColoredBox(
-                          color: AppColors.soft,
-                          child: Icon(Icons.broken_image_outlined)))),
-            ),
+                      height: 112,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const SizedBox(
+                          width: 140,
+                          child: ColoredBox(
+                              color: AppColors.soft,
+                              child: Icon(Icons.broken_image_outlined)))),
+                )),
           ),
         ),
         const SizedBox(height: 18),
@@ -147,9 +150,11 @@ class _ReviewPageState extends ConsumerState<ProgressReportReviewPage> {
           FilledButton.icon(
               onPressed: _saving || reviewAction.isLoading
                   ? null
-                  : () => isHierarchicalTask
-                      ? _approveTask(report, task)
-                      : _approve(report, objective!, task),
+                  : () => actor.role != UserRole.admin
+                      ? _approveWithComment(report, actor.role!)
+                      : isHierarchicalTask
+                          ? _approveTask(report, task, project)
+                          : _approve(report, objective!, task),
               icon: const Icon(Icons.check),
               label: Text(_saving ? 'Guardando...' : 'APROBAR AVANCE')),
         ] else
@@ -228,48 +233,166 @@ class _ReviewPageState extends ConsumerState<ProgressReportReviewPage> {
         .approve(reportId: report.id, progress: value!, comment: comment.text));
   }
 
-  Future<void> _approveTask(TaskProgressReport report, ProjectTask task) async {
-    final progress = TextEditingController(text: _num(task.progressPercentage));
+  /// Supervisor y Gestor aprueban con un comentario opcional; el Gestor
+  /// además puede proponer el avance de la tarea. El porcentaje final lo
+  /// decide el Admin (QA 2026-12-12).
+  Future<void> _approveWithComment(
+      TaskProgressReport report, UserRole role) async {
     final comment = TextEditingController();
+    final progress = TextEditingController();
+    final isManager = role == UserRole.manager;
     final confirmed = await showDialog<bool>(
         context: context,
         builder: (dialog) => AlertDialog(
               title: const Text('Aprobar avance'),
-              content: Column(mainAxisSize: MainAxisSize.min, children: [
-                TextField(
-                    controller: progress,
-                    autofocus: true,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                        labelText: 'Avance total de la tarea',
-                        suffixText: '%')),
-                const SizedBox(height: 10),
-                Text('Actual: ${_num(task.progressPercentage)}%'),
+              content: SingleChildScrollView(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                if (isManager) ...[
+                  TextField(
+                      controller: progress,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                          labelText: 'Avance propuesto de la tarea (opcional)',
+                          suffixText: '%')),
+                  const SizedBox(height: 4),
+                  const Text('El administrador confirma el porcentaje final.',
+                      style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                  const SizedBox(height: 10),
+                ],
                 TextField(
                     controller: comment,
-                    maxLines: 2,
+                    autofocus: !isManager,
+                    maxLines: 3,
                     decoration: const InputDecoration(
                         labelText: 'Comentario (opcional)')),
-              ]),
+              ])),
               actions: [
                 TextButton(
                     onPressed: () => Navigator.pop(dialog, false),
                     child: const Text('Cancelar')),
                 FilledButton(
                     onPressed: () => Navigator.pop(dialog, true),
-                    child: const Text('Confirmar')),
+                    child: const Text('Aprobar')),
               ],
             ));
+    if (confirmed != true) return;
+    num? proposed;
+    if (isManager && progress.text.trim().isNotEmpty) {
+      proposed = num.tryParse(progress.text.trim().replaceAll(',', '.'));
+      if (proposed == null || proposed < 0 || proposed > 100) {
+        return _toast('El porcentaje debe estar entre 0 y 100.');
+      }
+    }
+    await _run(() => ref.read(reportReviewActionProvider.notifier).approve(
+        reportId: report.id, progress: proposed, comment: comment.text));
+  }
+
+  Future<void> _approveTask(
+      TaskProgressReport report, ProjectTask task, Project project) async {
+    final proposed = report.approvalHistory['manager']?.proposedProgress;
+    final progress =
+        TextEditingController(text: _num(proposed ?? task.progressPercentage));
+    final comment = TextEditingController();
+    var showClient = true;
+    var showPhotos = false;
+    final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => StatefulBuilder(
+            builder: (_, refresh) => AlertDialog(
+                  title: const Text('Aprobar avance'),
+                  content: SingleChildScrollView(
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    TextField(
+                        controller: progress,
+                        autofocus: true,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        decoration: const InputDecoration(
+                            labelText: 'Avance total de la tarea',
+                            suffixText: '%')),
+                    const SizedBox(height: 6),
+                    Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                            'Actual: ${_num(task.progressPercentage)}%'
+                            '${proposed == null ? '' : ' · Propuesto por el gestor: ${_num(proposed)}%'}',
+                            style: const TextStyle(
+                                fontSize: 12, color: AppColors.muted))),
+                    TextField(
+                        controller: comment,
+                        maxLines: 2,
+                        decoration: const InputDecoration(
+                            labelText: 'Comentario (opcional)')),
+                    const SizedBox(height: 8),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: showClient,
+                      onChanged: (value) => refresh(() {
+                        showClient = value ?? false;
+                        if (!showClient) showPhotos = false;
+                      }),
+                      title: const Text('Mostrar este avance al cliente'),
+                      subtitle: const Text(
+                          'La barra de la actividad avanza en la vista del cliente.'),
+                    ),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: showPhotos,
+                      onChanged: showClient
+                          ? (value) =>
+                              refresh(() => showPhotos = value ?? false)
+                          : null,
+                      title: const Text('Mostrar también las fotos'),
+                      subtitle: const Text(
+                          'Si no, el cliente solo ve el porcentaje.'),
+                    ),
+                  ])),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(dialog, false),
+                        child: const Text('Cancelar')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(dialog, true),
+                        child: const Text('Confirmar')),
+                  ],
+                )));
     if (confirmed != true) return;
     final value = num.tryParse(progress.text.replaceAll(',', '.'));
     final error = TaskProgressReviewValidation.approve(
         newProgress: value, currentProgress: task.progressPercentage);
     if (error != null) return _toast(error);
-    await _run(() => ref
-        .read(reportReviewActionProvider.notifier)
-        .approve(reportId: report.id, progress: value!, comment: comment.text));
+    await _run(() => ref.read(reportReviewActionProvider.notifier).approve(
+        reportId: report.id,
+        progress: value!,
+        comment: comment.text,
+        clientProject: showClient ? project : null,
+        clientActivityId: showClient ? task.activityId : null,
+        clientPhotos: showPhotos ? report : null));
   }
+
+  void _openPhoto(BuildContext context, String url) => showDialog<void>(
+      context: context,
+      builder: (dialog) => Dialog(
+            insetPadding: const EdgeInsets.all(8),
+            backgroundColor: Colors.black,
+            child: Stack(children: [
+              InteractiveViewer(
+                  maxScale: 5,
+                  child: Center(
+                      child: Image.network(url,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => const Icon(
+                              Icons.broken_image_outlined,
+                              color: Colors.white)))),
+              Positioned(
+                  top: 4,
+                  right: 4,
+                  child: IconButton(
+                      onPressed: () => Navigator.pop(dialog),
+                      icon: const Icon(Icons.close, color: Colors.white))),
+            ]),
+          ));
 
   Future<void> _reject(TaskProgressReport report) async {
     final comment = TextEditingController();

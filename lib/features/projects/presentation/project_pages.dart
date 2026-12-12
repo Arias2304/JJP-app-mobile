@@ -20,6 +20,9 @@ import '../../progress_reports/domain/task_progress_report.dart';
 import '../domain/internal_progress.dart';
 import '../../client/presentation/client_publication_widgets.dart';
 import '../../client/presentation/client_gallery_widgets.dart';
+import '../../client/domain/client_project.dart';
+import '../../client/presentation/client_project_providers.dart'
+    show workerProjectsProvider;
 import '../../task_comments/presentation/task_comments_section.dart';
 import '../../task_history/presentation/task_history_section.dart';
 import '../data/project_repository.dart';
@@ -68,7 +71,9 @@ class _ProjectsPageState extends ConsumerState<ProjectsPage> {
             data: (items) {
               final shown = items
                   .where((p) =>
-                      (_showDeleted || _filter == null || p.status == _filter) &&
+                      (_showDeleted ||
+                          _filter == null ||
+                          p.status == _filter) &&
                       ('${p.name} ${p.address} ${p.projectNumber}'
                           .toLowerCase()
                           .contains(_query.toLowerCase())))
@@ -386,7 +391,9 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
                             icon: Icon(Icons.upload_file),
                             label: Text('Cotización')),
                       ],
-                      selected: {_mode},
+                      selected: {
+                        _mode
+                      },
                       onSelectionChanged: busy
                           ? null
                           : (value) => setState(() {
@@ -397,36 +404,36 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
                     const Padding(
                         padding: EdgeInsets.only(top: 10, bottom: 12),
                         child: Text(
-                            'Carga el Excel del cotizador (.xlsx). Cada capítulo será un objetivo y cada ítem una actividad. Las tareas se crean después a mano. El total cotizado queda como presupuesto del cliente.',
+                            'Carga el Excel del cotizador (.xlsx). Cada capítulo será una actividad y cada ítem una tarea (sin trabajadores; se asignan después). El total cotizado queda como presupuesto del cliente.',
                             style: TextStyle(
                                 color: AppColors.muted, fontSize: 12))),
                     QuoteFileEditor(enabled: !busy, onChanged: _onQuote),
                     if (_quoteError != null) _ErrorText(_quoteError!),
                   ],
                   if (_mode == _StructureMode.manual) ...[
-                  const _FormHeading('Estructura inicial obligatoria'),
-                  _field(_objectiveTitle, 'OBJETIVO'),
-                  _field(_objectiveDescription, 'DESCRIPCIÓN DEL OBJETIVO',
-                      lines: 2),
-                  _field(_activityTitle, 'ACTIVIDAD'),
-                  _field(_activityDescription, 'DESCRIPCIÓN DE LA ACTIVIDAD',
-                      lines: 2),
-                  const _FormHeading('Tarea inicial'),
-                  _field(_taskTitle, 'TÍTULO DE LA TAREA'),
-                  _field(_taskDescription, 'DESCRIPCIÓN', lines: 3),
-                  _DateRow(
-                      label: 'Fecha límite *',
-                      value: _due,
-                      onChanged: (d) => setState(() => _due = d)),
-                  _PrioritySelector(
-                      value: _priority,
-                      onChanged: (p) => setState(() => _priority = p)),
-                  const Padding(
-                      padding: EdgeInsets.only(top: 8),
-                      child: Text(
-                          'Los trabajadores de la tarea se asignan cuando la obra tenga equipo.',
-                          style:
-                              TextStyle(color: AppColors.muted, fontSize: 12))),
+                    const _FormHeading('Estructura inicial obligatoria'),
+                    _field(_objectiveTitle, 'OBJETIVO'),
+                    _field(_objectiveDescription, 'DESCRIPCIÓN DEL OBJETIVO',
+                        lines: 2),
+                    _field(_activityTitle, 'ACTIVIDAD'),
+                    _field(_activityDescription, 'DESCRIPCIÓN DE LA ACTIVIDAD',
+                        lines: 2),
+                    const _FormHeading('Tarea inicial'),
+                    _field(_taskTitle, 'TÍTULO DE LA TAREA'),
+                    _field(_taskDescription, 'DESCRIPCIÓN', lines: 3),
+                    _DateRow(
+                        label: 'Fecha límite *',
+                        value: _due,
+                        onChanged: (d) => setState(() => _due = d)),
+                    _PrioritySelector(
+                        value: _priority,
+                        onChanged: (p) => setState(() => _priority = p)),
+                    const Padding(
+                        padding: EdgeInsets.only(top: 8),
+                        child: Text(
+                            'Los trabajadores de la tarea se asignan cuando la obra tenga equipo.',
+                            style: TextStyle(
+                                color: AppColors.muted, fontSize: 12))),
                   ],
                   if (action.hasError)
                     _ErrorText(AppErrorMapper.message(action.error!)),
@@ -542,7 +549,7 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
     setState(() => _importing = false);
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(importError == null
-            ? 'Obra creada con ${quote.includedItemCount} actividades de la cotización.'
+            ? 'Obra creada con ${quote.includedItemCount} tareas de la cotización.'
             : 'La obra se creó, pero la cotización no se importó: $importError Puedes cargarla desde el detalle de la obra.')));
     context.pushReplacement('/projects/$id');
   }
@@ -660,7 +667,8 @@ class _DeletedProjectBody extends ConsumerWidget {
     final deletedAt = project.deletedAt?.toDate();
     return ListView(padding: const EdgeInsets.all(18), children: [
       AppCard(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Row(children: [
           Icon(Icons.delete_outline, color: AppColors.danger),
           SizedBox(width: 8),
@@ -692,8 +700,8 @@ class _DeletedProjectBody extends ConsumerWidget {
                       .read(projectActionProvider.notifier)
                       .restore(project);
                   if (context.mounted && ok)
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                        content: Text('Obra restaurada.')));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Obra restaurada.')));
                 },
           icon: const Icon(Icons.restore),
           label: Text(action.isLoading ? 'Restaurando...' : 'Restaurar obra')),
@@ -715,7 +723,7 @@ class _ProjectDetailBody extends ConsumerWidget {
     final isManager = user?.role == UserRole.manager;
     final isWorker = user?.role == UserRole.worker;
     // El Gestor ve una obra simplificada (QA 2026-12-12): sin información de
-    // obra, equipo ni valores de la cotización; su sección "Cotización" es el
+    // obra, equipo ni valores de la cotización; su sección "Actividades obra" es el
     // avance por objetivo y actividad.
     final showProjectInfo = !isManager;
     // Un trabajador solo consulta las tareas que le fueron asignadas. Esto
@@ -754,30 +762,30 @@ class _ProjectDetailBody extends ConsumerWidget {
       ])),
       if (showProjectInfo) const _FormHeading('Información de obra'),
       if (showProjectInfo)
-      AppCard(
-          child: Column(children: [
-        _InfoRow('Inicio', _date(project.startDate)),
-        _InfoRow('Entrega estimada', _date(project.estimatedEndDate)),
-        if (project.executionBusinessDays != null)
-          _InfoRow('Plazo', '${project.executionBusinessDays} días hábiles'),
-        // budgetAmount is legacy and intentionally not displayed: its meaning
-        // cannot be classified as internal or commercial safely.
-        _InfoRow(
-            project.supervisors.length > 1 ? 'Supervisores' : 'Supervisor',
-            project.supervisors.isEmpty
-                ? 'Pendiente de asignación'
-                : project.supervisors
-                    .map((id) => profiles[id]?.fullName ?? id)
-                    .join(', ')),
-        if (user?.role == UserRole.admin)
+        AppCard(
+            child: Column(children: [
+          _InfoRow('Inicio', _date(project.startDate)),
+          _InfoRow('Entrega estimada', _date(project.estimatedEndDate)),
+          if (project.executionBusinessDays != null)
+            _InfoRow('Plazo', '${project.executionBusinessDays} días hábiles'),
+          // budgetAmount is legacy and intentionally not displayed: its meaning
+          // cannot be classified as internal or commercial safely.
           _InfoRow(
-              project.managers.length > 1 ? 'Gestores' : 'Gestor',
-              project.managers.isEmpty
-                  ? 'Gestor pendiente de asignación'
-                  : project.managers
+              project.supervisors.length > 1 ? 'Supervisores' : 'Supervisor',
+              project.supervisors.isEmpty
+                  ? 'Pendiente de asignación'
+                  : project.supervisors
                       .map((id) => profiles[id]?.fullName ?? id)
-                      .join(', '))
-      ])),
+                      .join(', ')),
+          if (user?.role == UserRole.admin)
+            _InfoRow(
+                project.managers.length > 1 ? 'Gestores' : 'Gestor',
+                project.managers.isEmpty
+                    ? 'Gestor pendiente de asignación'
+                    : project.managers
+                        .map((id) => profiles[id]?.fullName ?? id)
+                        .join(', '))
+        ])),
       if (!clientReadOnly && showProjectInfo) const _FormHeading('Equipo'),
       if (!clientReadOnly && showProjectInfo)
         members.when(
@@ -789,14 +797,15 @@ class _ProjectDetailBody extends ConsumerWidget {
                         .map((m) => _InfoRow(_memberLabel(m.role),
                             profiles[m.userId]?.fullName ?? m.userId))
                         .toList()))),
-      if (canSeeAdministrativeProgress)
+      // Información financiera: solo Admin (QA 2026-12-12).
+      if (user?.role == UserRole.admin)
         ProjectFinancialsSummaryCard(projectId: project.id),
       if (user?.role == UserRole.admin) ProjectQuoteSection(project: project),
       if (!clientReadOnly && !isWorker)
         ProjectProgressTree(
             project: project,
-            title: isManager ? 'Cotización' : 'Objetivos y actividades'),
-      if (user?.role == UserRole.admin || user?.role == UserRole.manager)
+            title: isManager ? 'Actividades obra' : 'Objetivos y actividades'),
+      if (user?.role == UserRole.admin)
         ClientStatusPublicationCard(project: project),
       if (user?.role == UserRole.admin || user?.role == UserRole.manager)
         ClientGalleryManagementSection(project: project),
@@ -962,8 +971,8 @@ class _TaskCard extends ConsumerWidget {
                   const SizedBox(height: 3),
                   Text(
                       '${task.priority.label} · vence ${_date(task.dueDate)}${task.scheduledStart == null ? '' : ' · ${_dateTime(task.scheduledStart!.toDate())}${task.scheduledEnd == null ? '' : ' - ${_time(task.scheduledEnd!.toDate())}'}'} · ${task.status.label}',
-                      style:
-                          const TextStyle(fontSize: 11, color: AppColors.muted)),
+                      style: const TextStyle(
+                          fontSize: 11, color: AppColors.muted)),
                   if (showProgress) ...[
                     const SizedBox(height: 6),
                     Row(children: [
@@ -1032,7 +1041,14 @@ class _ProjectEditPageState extends ConsumerState<ProjectEditPage> {
   DateTime? _start;
   @override
   void dispose() {
-    for (final c in [_number, _name, _complex, _address, _city, _businessDays]) {
+    for (final c in [
+      _number,
+      _name,
+      _complex,
+      _address,
+      _city,
+      _businessDays
+    ]) {
       c.dispose();
     }
     super.dispose();
@@ -1235,8 +1251,8 @@ Future<void> _confirmDeleteObjective(BuildContext context, WidgetRef ref,
       .read(projectActionProvider.notifier)
       .deleteObjective(project, objective);
   if (ok) {
-    messenger.showSnackBar(
-        const SnackBar(content: Text('Objetivo eliminado.')));
+    messenger
+        .showSnackBar(const SnackBar(content: Text('Objetivo eliminado.')));
     router.go('/projects/${project.id}');
   } else {
     final error = ref.read(projectActionProvider).error;
@@ -1289,8 +1305,7 @@ class ProjectActivityPage extends ConsumerWidget {
                 if (user?.role == UserRole.admin ||
                     user?.role == UserRole.manager)
                   _ActivityProgress(
-                      activity: activity,
-                      tasks: tasks.valueOrNull ?? const []),
+                      activity: activity, tasks: tasks.valueOrNull ?? const []),
               ])),
           if (user?.role == UserRole.admin) ...[
             const SizedBox(height: 12),
@@ -1357,7 +1372,8 @@ class _ObjectiveFormPageState extends ConsumerState<ObjectiveFormPage> {
               _field(_title, 'TÍTULO'),
               _field(_description, 'DESCRIPCIÓN', lines: 3),
               _weightField(_weight, 'PESO EN LA OBRA %'),
-              if (action.hasError) _ErrorText(AppErrorMapper.message(action.error!)),
+              if (action.hasError)
+                _ErrorText(AppErrorMapper.message(action.error!)),
               FilledButton(
                   onPressed: action.isLoading
                       ? null
@@ -1470,7 +1486,8 @@ class _ActivityFormPageState extends ConsumerState<ActivityFormPage> {
               _field(_title, 'TÍTULO'),
               _field(_description, 'DESCRIPCIÓN', lines: 3),
               if (!_fromCatalog) _weightField(_weight, 'PESO EN EL OBJETIVO %'),
-              if (action.hasError) _ErrorText(AppErrorMapper.message(action.error!)),
+              if (action.hasError)
+                _ErrorText(AppErrorMapper.message(action.error!)),
               FilledButton(
                   onPressed: action.isLoading
                       ? null
@@ -1583,7 +1600,8 @@ class _TaskFormPageState extends ConsumerState<TaskFormPage> {
               if (user.role == UserRole.admin)
                 TaskAdminOptions(
                     value: _adminOptions, onChanged: () => setState(() {})),
-              if (action.hasError) _ErrorText(AppErrorMapper.message(action.error!)),
+              if (action.hasError)
+                _ErrorText(AppErrorMapper.message(action.error!)),
               const SizedBox(height: 10),
               FilledButton(
                   onPressed: action.isLoading
@@ -1615,10 +1633,9 @@ class _TaskFormPageState extends ConsumerState<TaskFormPage> {
                                           : null),
                                   selectable.map((u) => u.uid).toList());
                           if (!context.mounted || !ok) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                  content: Text(
-                                      'Tarea "${_title.text.trim()}" creada.')));
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                              content: Text(
+                                  'Tarea "${_title.text.trim()}" creada.')));
                           context.pop();
                         },
                   child: const Text('Crear tarea'))
@@ -1674,17 +1691,6 @@ class TaskDetailPage extends ConsumerWidget {
     final editable = !isWorker &&
         user != null &&
         ProjectPolicy.canManageTasks(user, project!);
-    final workers = isWorker
-        ? const <UserProfile>[]
-        : ref.watch(activeUsersProvider(UserRole.worker)).valueOrNull ?? [];
-    final assignedNames = task.assignedUserIds
-        .map((uid) =>
-            workers
-                .where((worker) => worker.uid == uid)
-                .firstOrNull
-                ?.fullName ??
-            'Trabajador no disponible')
-        .toList();
     final objective = isWorker || task.objectiveId == null
         ? null
         : ref.watch(projectObjectiveProvider(task.objectiveId!)).valueOrNull;
@@ -1751,8 +1757,6 @@ class TaskDetailPage extends ConsumerWidget {
                 const SizedBox(height: 14),
                 Text(task.description)
               ])),
-          const _FormHeading('Responsables'),
-          AppCard(child: Text(assignedNames.join(', '))),
           if (!isWorker && task.activityId == null)
             TaskObjectivesSection(
                 project: project!, task: task, editable: editable),
@@ -1800,6 +1804,7 @@ class TasksPage extends ConsumerWidget {
     if (user?.role == UserRole.manager) {
       return const _SupervisorTasksPage();
     }
+    if (user?.role == UserRole.worker) return const _WorkerTasksPage();
     final tasks = ref.watch(myTasksProvider);
     final projects = user?.role == UserRole.worker
         ? const <Project>[]
@@ -1827,6 +1832,87 @@ class TasksPage extends ConsumerWidget {
                           isThreeLine: true,
                           trailing: _Tag(task.priority.label)));
                 }).toList()),
+      ),
+    );
+  }
+}
+
+/// "Mis tareas" del trabajador agrupadas por obra. Muestra también las obras
+/// donde está asignado aunque aún no tenga tareas (QA 2026-12-12).
+class _WorkerTasksPage extends ConsumerWidget {
+  const _WorkerTasksPage();
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tasks = ref.watch(myTasksProvider);
+    final projects = ref.watch(workerProjectsProvider).valueOrNull ??
+        const <ClientProject>[];
+    return AppNavigationScaffold(
+      title: 'Mis tareas',
+      body: tasks.when(
+        loading: () => const AppLoader(),
+        error: (e, stack) => AppErrorState(
+            error: e,
+            title: 'No fue posible cargar tus tareas.',
+            onRetry: () => ref.invalidate(myTasksProvider)),
+        data: (items) {
+          final byProject = <String, List<ProjectTask>>{};
+          for (final task in items) {
+            (byProject[task.projectId] ??= []).add(task);
+          }
+          final names = {for (final p in projects) p.id: p};
+          final ids = [
+            ...projects.map((p) => p.id),
+            ...byProject.keys.where((id) => !names.containsKey(id)),
+          ];
+          if (ids.isEmpty) {
+            return const _EmptyState(
+                'Aún no estás asignado a ninguna obra ni tienes tareas.');
+          }
+          return ListView(padding: const EdgeInsets.all(18), children: [
+            for (final id in ids) ...[
+              Builder(builder: (context) {
+                final info = names[id];
+                final first = byProject[id]?.firstOrNull;
+                final number =
+                    info?.projectNumber ?? first?.projectNumber ?? '';
+                final name =
+                    info?.name ?? first?.projectName ?? 'Obra asignada';
+                return Padding(
+                  padding: const EdgeInsets.only(top: 10, bottom: 6),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(number.isEmpty ? name : 'Obra $number · $name',
+                            style: Theme.of(context).textTheme.titleMedium),
+                        if (info != null)
+                          Text('${info.complexName} · ${info.city}',
+                              style: const TextStyle(
+                                  fontSize: 12, color: AppColors.muted)),
+                      ]),
+                );
+              }),
+              if ((byProject[id] ?? const []).isEmpty)
+                const AppCard(
+                    child: Text('Aún no tienes tareas asignadas en esta obra.',
+                        style: TextStyle(color: AppColors.muted)))
+              else
+                for (final task in byProject[id]!)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: AppCard(
+                        child: ListTile(
+                            onTap: () => context.push(
+                                '/projects/${task.projectId}/tasks/${task.id}'),
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(task.title),
+                            subtitle: Text(
+                                '${task.activityTitle ?? ''}${task.activityTitle == null ? '' : '\n'}${task.status.label} · vence ${_date(task.dueDate)}'),
+                            isThreeLine: task.activityTitle != null,
+                            trailing: _Tag(task.priority.label))),
+                  ),
+            ],
+          ]);
+        },
       ),
     );
   }
@@ -2106,9 +2192,9 @@ class _CurrencyInputFormatter extends TextInputFormatter {
 class _RequiredFieldsNote extends StatelessWidget {
   const _RequiredFieldsNote();
   @override
-  Widget build(BuildContext context) => const Text(
-      'Los campos marcados con * son obligatorios.',
-      style: TextStyle(color: AppColors.muted, fontSize: 12));
+  Widget build(BuildContext context) =>
+      const Text('Los campos marcados con * son obligatorios.',
+          style: TextStyle(color: AppColors.muted, fontSize: 12));
 }
 
 class _FormHeading extends StatelessWidget {

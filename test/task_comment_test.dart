@@ -26,7 +26,7 @@ void main() {
       id: 'task-1',
       projectId: 'project-1',
       title: 'Tarea',
-      description: 'DescripciÃ³n',
+      description: 'Descripción',
       assignedUserIds: assigned,
       priority: TaskPriority.medium,
       status: TaskStatus.pending,
@@ -40,12 +40,12 @@ void main() {
           threadId: 'thread-1',
           authorId: worker.uid,
           authorRole: UserRole.worker,
-          message: 'Â¿Debo instalar primero la tuberÃ­a?',
+          message: '¿Debo instalar primero la tubería?',
           targetRole: 'supervisor',
           type: TaskCommentType.question,
           status: status);
 
-  group('validaciÃ³n de comentarios internos', () {
+  group('validación de comentarios internos', () {
     test('un worker asignado puede crear una duda para supervisor', () {
       expect(
           TaskCommentValidation.createThread(
@@ -53,7 +53,7 @@ void main() {
               task: task(),
               isActiveProjectWorker: true,
               type: TaskCommentType.question,
-              message: 'Necesito una aclaraciÃ³n.'),
+              message: 'Necesito una aclaración.'),
           isNull);
     });
     test('un worker no asignado o inactivo en la obra no puede crear una duda',
@@ -95,7 +95,7 @@ void main() {
               message: 'Consulta.'),
           isNotNull);
     });
-    test('un mensaje vacÃ­o o superior al lÃ­mite falla', () {
+    test('un mensaje vacío o superior al límite falla', () {
       expect(TaskCommentValidation.message('  '), isNotNull);
       expect(TaskCommentValidation.message('a' * 2001), isNotNull);
     });
@@ -106,7 +106,7 @@ void main() {
               task: task(),
               isActiveProjectWorker: false,
               type: TaskCommentType.comment,
-              message: 'Falta una especificaciÃ³n.'),
+              message: 'Falta una especificación.'),
           isNull);
     });
   });
@@ -121,7 +121,7 @@ void main() {
           parentCommentId: root().id,
           authorId: supervisor.uid,
           authorRole: UserRole.supervisor,
-          message: 'Instala primero la tuberÃ­a.',
+          message: 'Instala primero la tubería.',
           targetRole: 'worker',
           type: TaskCommentType.reply,
           status: TaskCommentStatus.answered);
@@ -161,7 +161,7 @@ void main() {
       expect(TaskCommentStatus.escalated.value, 'escalated');
       expect(TaskCommentStatus.closed.value, 'closed');
     });
-    test('el modelo agrupa el raÃ­z y respuestas en orden cronolÃ³gico', () {
+    test('el modelo agrupa el raíz y respuestas en orden cronológico', () {
       final thread = TaskCommentThread(root: root(), replies: [
         TaskComment(
             id: 'reply-1',

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:jjp_ingenieria/features/projects/domain/task_payment.dart';
 import 'package:jjp_ingenieria/features/quotes/data/xlsx_reader.dart';
 import 'package:jjp_ingenieria/features/quotes/domain/project_quote.dart';
 import 'package:jjp_ingenieria/features/quotes/domain/quote_parser.dart';
@@ -216,6 +217,57 @@ void main() {
     test('sin total en el Excel usa la suma de los ítems seleccionados', () {
       const quote = ProjectQuote(sheetName: 'PREMIUM', chapters: [chapter]);
       expect(quote.clientBudgetAmount, 2000);
+    });
+  });
+
+  group('Capítulo → actividad, ítem → tarea', () {
+    const payments = [
+      TaskPayment(taskId: 't1', projectId: 'p', activityId: 'a1', amount: 300),
+      // Tarea creada a mano dentro de la actividad del capítulo.
+      TaskPayment(taskId: 'tx', projectId: 'p', activityId: 'a1', amount: 50),
+      TaskPayment(taskId: 'old', projectId: 'p', activityId: 'legacy', amount: 70),
+    ];
+    const chapter = QuoteChapter(title: 'OBRA CIVIL', activityId: 'a1', items: [
+      QuoteItem(
+          description: 'Desmontes',
+          quantity: 1,
+          unit: 'glb',
+          unitPrice: 130000,
+          taskId: 't1'),
+      QuoteItem(
+          description: 'Trasiego',
+          quantity: 1,
+          unit: 'glb',
+          unitPrice: 250000,
+          taskId: 't2'),
+    ]);
+
+    test('el pago del ítem es el de su tarea', () {
+      expect(chapter.items.map((i) => i.workerPay(payments)), [300, 0]);
+    });
+
+    test('el capítulo suma todas las tareas de su actividad', () {
+      expect(chapter.workerPay(payments), 350);
+    });
+
+    test('cotizaciones antiguas (ítem = actividad) siguen sumando', () {
+      const legacy = QuoteChapter(title: 'X', objectiveId: 'o1', items: [
+        QuoteItem(
+            description: 'Muro',
+            quantity: 1,
+            unit: 'm2',
+            unitPrice: 10,
+            activityId: 'legacy'),
+      ]);
+      expect(legacy.workerPay(payments), 70);
+      const quote = ProjectQuote(sheetName: 'S', chapters: [chapter, legacy]);
+      expect(quote.activityIds, {'a1', 'legacy'});
+    });
+
+    test('guarda y relee los ids de actividad y tarea', () {
+      final read = QuoteChapter.fromMap(chapter.toMap());
+      expect(read.activityId, 'a1');
+      expect(read.items.map((i) => i.taskId), ['t1', 't2']);
     });
   });
 }

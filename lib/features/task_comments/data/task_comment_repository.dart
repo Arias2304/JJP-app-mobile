@@ -103,12 +103,21 @@ class FirestoreTaskCommentRepository implements TaskCommentRepository {
       project['supervisorId'] == uid ||
       (project['supervisorIds'] as List? ?? const []).contains(uid);
 
+  /// Gestor principal (obras antiguas) o en la lista de gestores.
+  static bool _manages(Map<String, dynamic> project, String uid) =>
+      project['managerId'] == uid ||
+      (project['managerIds'] as List? ?? const []).contains(uid);
+
   Future<bool> _mayParticipate(TaskComment root, UserProfile actor) async {
     if (!actor.isActive || actor.role == UserRole.client) return false;
     if (actor.role == UserRole.admin) return true;
     if (actor.role == UserRole.supervisor) {
       final project = await _projects.doc(root.projectId).get();
       return project.exists && _supervises(project.data()!, actor.uid);
+    }
+    if (actor.role == UserRole.manager) {
+      final project = await _projects.doc(root.projectId).get();
+      return project.exists && _manages(project.data()!, actor.uid);
     }
     return actor.role == UserRole.worker &&
         root.authorId == actor.uid &&
@@ -128,6 +137,12 @@ class FirestoreTaskCommentRepository implements TaskCommentRepository {
         throw StateError('No tienes permiso para comentar en esta obra.');
       }
     }
+    if (actor.role == UserRole.manager) {
+      final project = await _projects.doc(task.projectId).get();
+      if (!project.exists || !_manages(project.data()!, actor.uid)) {
+        throw StateError('No tienes permiso para comentar en esta obra.');
+      }
+    }
     final activeWorker = actor.role == UserRole.worker
         ? await _isActiveWorker(task.projectId, actor.uid)
         : false;
@@ -142,7 +157,7 @@ class FirestoreTaskCommentRepository implements TaskCommentRepository {
     final currentTask = await _tasks.doc(task.id).get();
     if (!currentTask.exists ||
         currentTask.data()?['projectId'] != task.projectId) {
-      throw StateError('La tarea ya no estÃ¡ disponible.');
+      throw StateError('La tarea ya no está disponible.');
     }
     final reference = _comments.doc();
     final targetRole = actor.role == UserRole.worker ? 'supervisor' : 'admin';
@@ -181,7 +196,11 @@ class FirestoreTaskCommentRepository implements TaskCommentRepository {
         UserRole.worker => 'supervisor',
         UserRole.supervisor =>
           root.authorRole == UserRole.worker ? 'worker' : 'admin',
-        UserRole.manager => 'supervisor',
+        UserRole.manager => switch (root.authorRole) {
+            UserRole.worker => 'worker',
+            UserRole.supervisor => 'supervisor',
+            _ => 'admin',
+          },
         UserRole.admin =>
           root.authorRole == UserRole.supervisor ? 'supervisor' : 'worker',
         UserRole.client =>
@@ -208,7 +227,7 @@ class FirestoreTaskCommentRepository implements TaskCommentRepository {
       if (!currentRoot.isRoot ||
           currentRoot.status == TaskCommentStatus.closed) {
         throw StateError(
-            'Este hilo estÃ¡ cerrado y no acepta nuevas respuestas.');
+            'Este hilo está cerrado y no acepta nuevas respuestas.');
       }
       final reply = TaskComment(
         id: _comments.doc().id,

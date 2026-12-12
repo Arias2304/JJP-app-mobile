@@ -115,8 +115,8 @@ void main() {
           'No puedes registrar avances en una tarea finalizada.');
     });
   });
-  group('validaciÃ³n de revisiÃ³n', () {
-    test('aprobar exige porcentaje vÃ¡lido y no decreciente', () {
+  group('validación de revisión', () {
+    test('aprobar exige porcentaje válido y no decreciente', () {
       expect(
           TaskProgressReviewValidation.approve(
               newProgress: null, currentProgress: 30),

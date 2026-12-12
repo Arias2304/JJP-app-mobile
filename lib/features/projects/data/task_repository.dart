@@ -24,6 +24,7 @@ abstract interface class TaskRepository {
   Stream<List<ProjectTask>> watchAssignedTo(String uid);
   Stream<List<ProjectTask>> watchAssignedToProject(
       String uid, String projectId);
+
   /// Ensures an objective/activity pair belongs to [projectId].
   Future<void> validateTaskHierarchy({
     required String projectId,
@@ -65,7 +66,8 @@ class FirestoreTaskRepository implements TaskRepository {
       _firestore.collection('project_activities');
   CollectionReference<Map<String, dynamic>> get _objectives =>
       _firestore.collection('project_objectives');
-  ProjectTimelineRepository get _timeline => FirestoreProjectTimelineRepository(_firestore);
+  ProjectTimelineRepository get _timeline =>
+      FirestoreProjectTimelineRepository(_firestore);
   bool _canManage(UserProfile actor, Project project) =>
       actor.role == UserRole.admin ||
       (actor.role == UserRole.manager && project.isManagedBy(actor.uid)) ||
@@ -109,11 +111,14 @@ class FirestoreTaskRepository implements TaskRepository {
     }
     // Gestor/Supervisor cannot read full `users` profiles; the server-kept
     // `user_directory` holds the same role/isActive fields.
-    final profiles = _firestore.collection(
-        actor.role == UserRole.admin ? 'users' : 'user_directory');
+    final profiles = _firestore
+        .collection(actor.role == UserRole.admin ? 'users' : 'user_directory');
     final docs = await Future.wait(ids.expand((uid) => [
           profiles.doc(uid).get(),
-          _firestore.collection('project_members').doc('${projectId}_$uid').get(),
+          _firestore
+              .collection('project_members')
+              .doc('${projectId}_$uid')
+              .get(),
         ]));
     for (var index = 0; index < docs.length; index += 2) {
       final user = docs[index];
@@ -162,8 +167,10 @@ class FirestoreTaskRepository implements TaskRepository {
       .map((d) => d.exists ? ProjectTask.fromFirestore(d) : null);
   @override
   Stream<ProjectTask?> watchWorkerTask(String uid, String taskId) =>
-      _workerTaskViews.doc('${uid}_$taskId').snapshots().map(
-          (d) => d.exists ? ProjectTask.fromFirestore(d) : null);
+      _workerTaskViews
+          .doc('${uid}_$taskId')
+          .snapshots()
+          .map((d) => d.exists ? ProjectTask.fromFirestore(d) : null);
   @override
   Stream<List<ProjectTask>> watchAssignedTo(String uid) => _workerTaskViews
       .where('workerId', isEqualTo: uid)
@@ -278,18 +285,32 @@ class FirestoreTaskRepository implements TaskRepository {
         taskTitle: draft.title.trim(),
       ));
     }
-    await _safely(_timeline.recordEvent(ProjectTimelineEventDraft(
-      projectId: project.id, type: ProjectTimelineEventType.taskCreated,
-      title: 'Tarea creada', description: '${actor.fullName} creó la tarea ${draft.title.trim()}.',
-      entityType: TimelineEntityType.task, entityId: taskRef.id,
-      metadata: {'taskTitle': draft.title.trim()},
-    ), actor));
-    await _safely(_timeline.recordEvent(ProjectTimelineEventDraft(
-      projectId: project.id, type: ProjectTimelineEventType.taskAssigned,
-      title: 'Tarea asignada', description: '${draft.title.trim()} fue asignada a ${draft.assignedUserIds.length} trabajador(es).',
-      entityType: TimelineEntityType.task, entityId: taskRef.id,
-      metadata: {'taskTitle': draft.title.trim(), 'workerIds': draft.assignedUserIds},
-    ), actor));
+    await _safely(_timeline.recordEvent(
+        ProjectTimelineEventDraft(
+          projectId: project.id,
+          type: ProjectTimelineEventType.taskCreated,
+          title: 'Tarea creada',
+          description: '${actor.fullName} creó la tarea ${draft.title.trim()}.',
+          entityType: TimelineEntityType.task,
+          entityId: taskRef.id,
+          metadata: {'taskTitle': draft.title.trim()},
+        ),
+        actor));
+    await _safely(_timeline.recordEvent(
+        ProjectTimelineEventDraft(
+          projectId: project.id,
+          type: ProjectTimelineEventType.taskAssigned,
+          title: 'Tarea asignada',
+          description:
+              '${draft.title.trim()} fue asignada a ${draft.assignedUserIds.length} trabajador(es).',
+          entityType: TimelineEntityType.task,
+          entityId: taskRef.id,
+          metadata: {
+            'taskTitle': draft.title.trim(),
+            'workerIds': draft.assignedUserIds
+          },
+        ),
+        actor));
   }
 
   Future<void> _safely(Future<void> action) async {
@@ -387,13 +408,18 @@ class FirestoreTaskRepository implements TaskRepository {
       });
     });
     if (status == TaskStatus.completed && task.status != status) {
-      await _timeline.recordEvent(ProjectTimelineEventDraft(
-        projectId: project.id, type: ProjectTimelineEventType.taskCompleted,
-        title: 'Tarea completada', description: '${actor.fullName} completó la tarea ${task.title}.',
-        entityType: TimelineEntityType.task, entityId: task.id,
-        metadata: {'taskTitle': task.title},
-        idempotencyKey: 'task_completed_${task.id}',
-      ), actor);
+      await _timeline.recordEvent(
+          ProjectTimelineEventDraft(
+            projectId: project.id,
+            type: ProjectTimelineEventType.taskCompleted,
+            title: 'Tarea completada',
+            description: '${actor.fullName} completó la tarea ${task.title}.',
+            entityType: TimelineEntityType.task,
+            entityId: task.id,
+            metadata: {'taskTitle': task.title},
+            idempotencyKey: 'task_completed_${task.id}',
+          ),
+          actor);
     }
   }
 
@@ -427,50 +453,74 @@ class FirestoreTaskRepository implements TaskRepository {
         (task.objectiveId == null || task.activityId!.isEmpty)) {
       throw StateError('La tarea tiene una relación jerárquica inválida.');
     }
-    await _tasks.doc(task.id).update({
-      'title': draft.title.trim(),
-      'description': draft.description.trim(),
-      'assignedUserIds': draft.assignedUserIds,
-      'priority': draft.priority.value,
-      'dueDate': Timestamp.fromDate(draft.dueDate),
-      'scheduledStart': draft.scheduledStart == null
-          ? null
-          : Timestamp.fromDate(draft.scheduledStart!),
-      'scheduledEnd': draft.scheduledEnd == null
-          ? null
-          : Timestamp.fromDate(draft.scheduledEnd!),
-      if (draft.weight != null) 'weight': draft.weight,
-      if (actor.role == UserRole.admin) ...{
-        'hiddenFromManagers': draft.hiddenFromManagers,
-        'hiddenFromSupervisors': draft.hiddenFromSupervisors,
-      },
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
-    if (actor.role == UserRole.admin) {
-      final payment = _payments.doc(task.id);
-      await (draft.workerPayAmount == null
-          ? payment.delete()
-          : payment.set(_paymentData(project.id, task.id,
-              TaskDraft(
-                  title: draft.title,
-                  description: draft.description,
-                  assignedUserIds: draft.assignedUserIds,
-                  priority: draft.priority,
-                  dueDate: draft.dueDate,
-                  activityId: task.activityId,
-                  workerPayAmount: draft.workerPayAmount),
-              actor)));
+    // El Supervisor solo cambia el trabajador responsable (QA 2026-12-12).
+    if (actor.role == UserRole.supervisor) {
+      await _tasks.doc(task.id).update({
+        'assignedUserIds': draft.assignedUserIds,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    } else {
+      await _tasks.doc(task.id).update({
+        'title': draft.title.trim(),
+        'description': draft.description.trim(),
+        'assignedUserIds': draft.assignedUserIds,
+        'priority': draft.priority.value,
+        'dueDate': Timestamp.fromDate(draft.dueDate),
+        'scheduledStart': draft.scheduledStart == null
+            ? null
+            : Timestamp.fromDate(draft.scheduledStart!),
+        'scheduledEnd': draft.scheduledEnd == null
+            ? null
+            : Timestamp.fromDate(draft.scheduledEnd!),
+        if (draft.weight != null) 'weight': draft.weight,
+        if (actor.role == UserRole.admin) ...{
+          'hiddenFromManagers': draft.hiddenFromManagers,
+          'hiddenFromSupervisors': draft.hiddenFromSupervisors,
+        },
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      if (actor.role == UserRole.admin) {
+        final payment = _payments.doc(task.id);
+        await (draft.workerPayAmount == null
+            ? payment.delete()
+            : payment.set(_paymentData(
+                project.id,
+                task.id,
+                TaskDraft(
+                    title: draft.title,
+                    description: draft.description,
+                    assignedUserIds: draft.assignedUserIds,
+                    priority: draft.priority,
+                    dueDate: draft.dueDate,
+                    activityId: task.activityId,
+                    workerPayAmount: draft.workerPayAmount),
+                actor)));
+      }
     }
-    final assignmentChanged = task.assignedUserIds.toSet().difference(draft.assignedUserIds.toSet()).isNotEmpty ||
-        draft.assignedUserIds.toSet().difference(task.assignedUserIds.toSet()).isNotEmpty;
-    await _safely(_timeline.recordEvent(ProjectTimelineEventDraft(
-      projectId: project.id,
-      type: assignmentChanged ? ProjectTimelineEventType.taskAssigned : ProjectTimelineEventType.taskUpdated,
-      title: assignmentChanged ? 'Asignación de tarea actualizada' : 'Tarea actualizada',
-      description: '${actor.fullName} actualizó la tarea ${draft.title.trim()}.',
-      entityType: TimelineEntityType.task, entityId: task.id,
-      metadata: {'taskTitle': draft.title.trim()},
-    ), actor));
+    final assignmentChanged = task.assignedUserIds
+            .toSet()
+            .difference(draft.assignedUserIds.toSet())
+            .isNotEmpty ||
+        draft.assignedUserIds
+            .toSet()
+            .difference(task.assignedUserIds.toSet())
+            .isNotEmpty;
+    await _safely(_timeline.recordEvent(
+        ProjectTimelineEventDraft(
+          projectId: project.id,
+          type: assignmentChanged
+              ? ProjectTimelineEventType.taskAssigned
+              : ProjectTimelineEventType.taskUpdated,
+          title: assignmentChanged
+              ? 'Asignación de tarea actualizada'
+              : 'Tarea actualizada',
+          description:
+              '${actor.fullName} actualizó la tarea ${draft.title.trim()}.',
+          entityType: TimelineEntityType.task,
+          entityId: task.id,
+          metadata: {'taskTitle': draft.title.trim()},
+        ),
+        actor));
   }
 }
 

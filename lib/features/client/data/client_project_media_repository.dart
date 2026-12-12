@@ -36,19 +36,18 @@ class FirestoreClientProjectMediaRepository
           .where('isPublished', isEqualTo: true)
           .orderBy('order')
           .snapshots()
-          .map((snapshot) => snapshot.docs
-              .map(ClientProjectMedia.fromFirestore)
-              .toList());
+          .map((snapshot) =>
+              snapshot.docs.map(ClientProjectMedia.fromFirestore).toList());
 
   @override
-  Stream<List<ClientProjectMedia>> watchAllMediaForAdmin(String projectId) =>
+  Stream<List<ClientProjectMedia>> watchAllMediaForAdmin(
+          String projectId) =>
       _media
           .where('projectId', isEqualTo: projectId)
           .orderBy('order')
           .snapshots()
-          .map((snapshot) => snapshot.docs
-              .map(ClientProjectMedia.fromFirestore)
-              .toList());
+          .map((snapshot) =>
+              snapshot.docs.map(ClientProjectMedia.fromFirestore).toList());
 
   @override
   Future<String> publishMedia({
@@ -74,7 +73,7 @@ class FirestoreClientProjectMediaRepository
 
   @override
   Future<void> updateMedia(ClientProjectMedia media,
-      {String? title, String? description, int? order}) =>
+          {String? title, String? description, int? order}) =>
       _media.doc(media.id).update({
         if (title != null) 'title': title.trim().isEmpty ? null : title.trim(),
         if (description != null)
@@ -84,11 +83,13 @@ class FirestoreClientProjectMediaRepository
       });
 
   @override
-  Future<void> unpublishMedia(ClientProjectMedia media) => _media.doc(media.id)
-      .update({'isPublished': false, 'updatedAt': FieldValue.serverTimestamp()});
+  Future<void> unpublishMedia(ClientProjectMedia media) =>
+      _media.doc(media.id).update(
+          {'isPublished': false, 'updatedAt': FieldValue.serverTimestamp()});
 }
 
-final clientProjectMediaRepositoryProvider = Provider<ClientProjectMediaRepository>(
+final clientProjectMediaRepositoryProvider =
+    Provider<ClientProjectMediaRepository>(
   (_) => FirestoreClientProjectMediaRepository(
     FirebaseFirestore.instance,
     FirebaseFunctions.instanceFor(region: 'southamerica-east1'),

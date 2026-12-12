@@ -1,7 +1,20 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- The INTERNET permission is required for development. Specifically,
          the Flutter tool needs it to communicate with the running application
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Solo debug: los emuladores locales de Firebase (Auth, Storage,
+         Functions) usan http sin TLS hacia 10.0.2.2. -->
+    <application android:usesCleartextTraffic="true">
+        <!-- Solo debug: sin la inicialización nativa automática (que lee
+             google-services.json), Firebase se inicia únicamente desde Dart
+             con las opciones de FirebaseBootstrap; así el modo emuladores
+             puede usar el proyecto demo-jjp-local. -->
+        <provider
+            android:name="com.google.firebase.provider.FirebaseInitProvider"
+            android:authorities="${applicationId}.firebaseinitprovider"
+            tools:node="remove"/>
+    </application>
 </manifest>

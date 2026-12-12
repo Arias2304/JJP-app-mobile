@@ -268,7 +268,9 @@ class _PublishedMediaCard extends ConsumerWidget {
             ));
     if (confirmed != true || !context.mounted) return;
     try {
-      await ref.read(clientProjectMediaRepositoryProvider).unpublishMedia(media);
+      await ref
+          .read(clientProjectMediaRepositoryProvider)
+          .unpublishMedia(media);
       if (context.mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('Fotografía oculta.')));

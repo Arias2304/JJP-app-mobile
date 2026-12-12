@@ -74,7 +74,7 @@ class ProjectQuoteSection extends ConsumerWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                   const Text(
-                      'Esta obra no tiene una cotización cargada. Al importar el Excel del cotizador, cada capítulo se crea como objetivo y cada ítem como actividad.',
+                      'Esta obra no tiene una cotización cargada. Al importar el Excel del cotizador, cada capítulo se crea como actividad y cada ítem como una tarea de esa actividad.',
                       style: TextStyle(color: AppColors.muted, fontSize: 12)),
                   if (isAdmin) ...[
                     const SizedBox(height: 10),
@@ -197,8 +197,8 @@ class _QuoteViewSwitch extends StatelessWidget {
       );
 }
 
-/// Cotización interna: por ítem, lo cobrado al cliente, lo pagado a los
-/// trabajadores en las tareas de su actividad y la ganancia. Solo Admin.
+/// Cotización interna: por ítem, lo cobrado al cliente, lo pagado al
+/// trabajador en su tarea y la ganancia. Solo Admin.
 class _InternalQuote extends StatelessWidget {
   const _InternalQuote(
       {required this.quote, required this.payments, required this.onBack});
@@ -211,11 +211,7 @@ class _InternalQuote extends StatelessWidget {
     final itemsTotal = quote.chapters.fold<num>(
         0, (total, chapter) => total + chapter.subtotal);
     final paidTotal = payments.fold<num>(0, (total, p) => total + p.amount);
-    final quoteActivities = {
-      for (final chapter in quote.chapters)
-        for (final item in chapter.items)
-          if (item.activityId != null) item.activityId!
-    };
+    final quoteActivities = quote.activityIds;
     // Pagos de tareas en actividades creadas a mano (fuera de la cotización).
     final outside = payments
         .where((p) => p.activityId == null || !quoteActivities.contains(p.activityId))
@@ -232,8 +228,7 @@ class _InternalQuote extends StatelessWidget {
           style: TextStyle(fontSize: 11, color: AppColors.muted)),
       const Divider(height: 24),
       ...quote.chapters.map((chapter) {
-        final chapterPay = chapter.items.fold<num>(0,
-            (total, item) => total + InternalQuoteLine.payFor(item.activityId, payments));
+        final chapterPay = chapter.workerPay(payments);
         return ExpansionTile(
           tilePadding: EdgeInsets.zero,
           childrenPadding: const EdgeInsets.only(bottom: 8),
@@ -245,7 +240,7 @@ class _InternalQuote extends StatelessWidget {
           children: chapter.items.map((item) {
             final line = InternalQuoteLine(
                 clientValue: item.value,
-                workerPay: InternalQuoteLine.payFor(item.activityId, payments));
+                workerPay: item.workerPay(payments));
             return Padding(
                 padding: const EdgeInsets.symmetric(vertical: 5),
                 child: Column(
@@ -530,7 +525,7 @@ class _QuoteFileEditorState extends State<QuoteFileEditor> {
                               style: const TextStyle(
                                   fontWeight: FontWeight.w800))),
                       IconButton(
-                          tooltip: 'Editar objetivo',
+                          tooltip: 'Editar actividad',
                           visualDensity: VisualDensity.compact,
                           icon: const Icon(Icons.edit_outlined, size: 18),
                           onPressed:
@@ -539,7 +534,7 @@ class _QuoteFileEditorState extends State<QuoteFileEditor> {
                     Text(
                         chapter.includedItems.isEmpty
                             ? 'Sin ítems seleccionados: no se crea'
-                            : 'Objetivo · peso ${weight ?? '-'} %${chapter.weight != null ? ' (manual)' : ''} · ${formatCop(chapter.subtotal)}',
+                            : 'Actividad · peso ${weight ?? '-'} %${chapter.weight != null ? ' (manual)' : ''} · ${formatCop(chapter.subtotal)}',
                         style: const TextStyle(
                             fontSize: 11, color: AppColors.muted)),
                     for (var i = 0; i < chapter.items.length; i++)
@@ -566,10 +561,11 @@ class _QuoteFileEditorState extends State<QuoteFileEditor> {
                             subtitle: Text(
                                 '${_quantity(item.quantity)} ${item.unit} × ${formatCop(item.unitPrice.round())} = ${formatCop(item.value)}'
                                 '${itemWeight == null ? '' : ' · peso $itemWeight %${item.weight != null ? ' (manual)' : ''}'}'
-                                '${item.observation.isEmpty ? '' : ' · ${item.observation}'}',
+                                '${item.observation.isEmpty ? '' : ' · ${item.observation}'}'
+                                '${item.internalValue == null ? '' : ' · interna ${formatCop(item.internalValue!.round())}'}',
                                 style: const TextStyle(fontSize: 11)),
                             secondary: IconButton(
-                                tooltip: 'Editar actividad',
+                                tooltip: 'Editar tarea',
                                 visualDensity: VisualDensity.compact,
                                 icon: const Icon(Icons.edit_outlined, size: 18),
                                 onPressed: !_enabled
@@ -599,7 +595,7 @@ String? _weightValidator(String? value) {
       : null;
 }
 
-/// Edita el nombre y el peso de un capítulo (objetivo).
+/// Edita el nombre y el peso de un capítulo (actividad).
 class _ChapterEditDialog extends StatefulWidget {
   const _ChapterEditDialog({required this.chapter});
   final QuoteChapter chapter;
@@ -622,7 +618,7 @@ class _ChapterEditDialogState extends State<_ChapterEditDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Editar objetivo'),
+        title: const Text('Editar actividad'),
         content: Form(
             key: _form,
             child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -665,7 +661,7 @@ class _ChapterEditDialogState extends State<_ChapterEditDialog> {
       );
 }
 
-/// Edita todos los campos de un ítem (actividad) de la cotización.
+/// Edita todos los campos de un ítem (tarea) de la cotización.
 class _ItemEditDialog extends StatefulWidget {
   const _ItemEditDialog({required this.item});
   final QuoteItem item;
@@ -686,6 +682,10 @@ class _ItemEditDialogState extends State<_ItemEditDialog> {
       TextEditingController(text: widget.item.observation);
   late final _weight =
       TextEditingController(text: _decimalText(widget.item.weight));
+  late final _internal = TextEditingController(
+      text: widget.item.internalValue == null
+          ? ''
+          : formatThousands(widget.item.internalValue!));
 
   @override
   void dispose() {
@@ -695,7 +695,8 @@ class _ItemEditDialogState extends State<_ItemEditDialog> {
       _unit,
       _unitPrice,
       _observation,
-      _weight
+      _weight,
+      _internal
     ]) {
       controller.dispose();
     }
@@ -708,7 +709,7 @@ class _ItemEditDialogState extends State<_ItemEditDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Editar actividad'),
+        title: const Text('Editar tarea'),
         scrollable: true,
         content: Form(
             key: _form,
@@ -762,7 +763,22 @@ class _ItemEditDialogState extends State<_ItemEditDialog> {
                   decoration: InputDecoration(
                       labelText: 'VALOR UNITARIO',
                       prefixText: '\$ ',
-                      helperText: 'Valor del ítem: ${formatCop(_value)}')),
+                      helperText:
+                          'Valor cotizado al cliente: ${formatCop(_value)}')),
+              const SizedBox(height: 12),
+              TextFormField(
+                  controller: _internal,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [
+                    LengthLimitingTextInputFormatter(15),
+                    AppInputFormatters.currency,
+                  ],
+                  decoration: const InputDecoration(
+                      labelText: 'COTIZACIÓN INTERNA (OPCIONAL)',
+                      prefixText: '\$ ',
+                      helperText:
+                          'Lo que la tarea vale realmente. Solo la ve el administrador.',
+                      helperMaxLines: 2)),
               const SizedBox(height: 12),
               TextFormField(
                   controller: _observation,
@@ -779,7 +795,7 @@ class _ItemEditDialogState extends State<_ItemEditDialog> {
                       const TextInputType.numberWithOptions(decimal: true),
                   inputFormatters: [AppInputFormatters.decimal()],
                   decoration: const InputDecoration(
-                      labelText: 'PESO EN EL OBJETIVO',
+                      labelText: 'PESO EN LA ACTIVIDAD',
                       suffixText: '%',
                       helperText: 'Vacío: automático según el valor.'),
                   validator: _weightValidator),
@@ -799,6 +815,9 @@ class _ItemEditDialogState extends State<_ItemEditDialog> {
                   unitPrice: parseCurrency(_unitPrice.text) ?? 0,
                   observation: _observation.text.trim(),
                   weight: () => weight,
+                  internalValue: () => _internal.text.trim().isEmpty
+                      ? null
+                      : parseCurrency(_internal.text),
                 ));
               },
               child: const Text('Guardar')),
@@ -828,8 +847,8 @@ class _ProjectQuoteImportPageState
         builder: (dialogContext) => AlertDialog(
               title: const Text('Importar cotización'),
               content: Text(
-                  'Se crearán ${quote.includedChapters.length} objetivos y ${quote.includedItemCount} actividades con pesos proporcionales a su valor. '
-                  'Las tareas se crean después a mano.\n\n'
+                  'Se creará un objetivo con ${quote.includedChapters.length} actividades (capítulos) y ${quote.includedItemCount} tareas (ítems), con pesos proporcionales a su valor. '
+                  'Las tareas quedan sin trabajadores y con fecha límite en la entrega estimada de la obra; asígnalas después.\n\n'
                   'El total cotizado queda como presupuesto del cliente en la información financiera.\n\n'
                   'La cotización solo se puede importar una vez por obra.'),
               actions: [
@@ -857,7 +876,7 @@ class _ProjectQuoteImportPageState
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(
-              'Cotización importada: ${quote.includedItemCount} actividades.')));
+              'Cotización importada: ${quote.includedItemCount} tareas.')));
       context.pop();
     } catch (error, stack) {
       if (!mounted) return;
@@ -890,7 +909,7 @@ class _ProjectQuoteImportPageState
                   style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 6),
               const Text(
-                  'Selecciona el Excel del cotizador (.xlsx). Cada capítulo será un objetivo y cada ítem con cantidad una actividad. Los valores solo los ven Admin y Gestor.',
+                  'Selecciona el Excel del cotizador (.xlsx). Cada capítulo será una actividad y cada ítem con cantidad una tarea. Los valores solo los ven Admin y Gestor.',
                   style: TextStyle(color: AppColors.muted, fontSize: 12)),
               const SizedBox(height: 12),
               QuoteFileEditor(
@@ -908,7 +927,7 @@ class _ProjectQuoteImportPageState
                   Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Text(
-                          'La obra ya tiene ${objectives.length} objetivo(s). Los nuevos se agregan después; revisa los pesos de los objetivos al terminar.',
+                          'La obra ya tiene ${objectives.length} objetivo(s). La cotización se agrega como un objetivo más; revisa los pesos de los objetivos al terminar.',
                           style: const TextStyle(
                               color: AppColors.muted, fontSize: 12))),
                 FilledButton(
@@ -919,7 +938,7 @@ class _ProjectQuoteImportPageState
                         : () => _import(project, objectives.length),
                     child: Text(_saving
                         ? 'Importando...'
-                        : 'Importar ${quote.includedItemCount} actividades en ${quote.includedChapters.length} objetivos')),
+                        : 'Importar ${quote.includedItemCount} tareas en ${quote.includedChapters.length} actividades')),
               ],
             ]),
     );

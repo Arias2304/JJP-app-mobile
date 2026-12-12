@@ -2,6 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../../core/errors/app_error_mapper.dart';
+import '../../client/data/client_activity_repository.dart';
+import '../../client/data/client_project_media_repository.dart';
+import '../../projects/domain/project.dart';
 import '../../projects/domain/project_task.dart';
 import '../../projects/presentation/project_providers.dart';
 import '../../users/domain/user_profile.dart';
@@ -49,18 +52,46 @@ class ReportReviewActionController extends StateNotifier<AsyncValue<void>> {
   ReportReviewActionController(this.ref) : super(const AsyncData<void>(null));
   final Ref ref;
 
+  /// Con [clientProject] y [clientActivityId] (solo Admin), tras aprobar
+  /// publica al cliente el avance de esa actividad; con [clientPhotos],
+  /// también las fotos del reporte en su galería.
   Future<void> approve({
     required String reportId,
     num? progress,
     String? comment,
+    Project? clientProject,
+    String? clientActivityId,
+    TaskProgressReport? clientPhotos,
   }) =>
-      _run((actor) => ref
-          .read(taskProgressReportRepositoryProvider)
-          .approveReport(
-              reportId: reportId,
-              actor: actor,
-              newObjectiveProgress: progress,
-              reviewComment: comment));
+      _run((actor) async {
+        await ref.read(taskProgressReportRepositoryProvider).approveReport(
+            reportId: reportId,
+            actor: actor,
+            newObjectiveProgress: progress,
+            reviewComment: comment);
+        if (actor.role != UserRole.admin || clientProject == null) return;
+        try {
+          if (clientActivityId != null) {
+            await ref.read(clientActivityRepositoryProvider).publish(
+                project: clientProject,
+                actor: actor,
+                publishProgressFor: {clientActivityId});
+          }
+          if (clientPhotos != null) {
+            final media = ref.read(clientProjectMediaRepositoryProvider);
+            for (final photo in clientPhotos.photos) {
+              await media.publishMedia(
+                  projectId: clientProject.id,
+                  reportId: clientPhotos.id,
+                  sourceStoragePath: photo.storagePath);
+            }
+          }
+        } catch (_) {
+          throw StateError('El avance quedó aprobado, pero no fue posible '
+              'mostrarlo al cliente. Publícalo desde "Avance para el cliente" '
+              'en la obra.');
+        }
+      });
 
   Future<void> reject({required String reportId, required String comment}) =>
       _run((actor) => ref

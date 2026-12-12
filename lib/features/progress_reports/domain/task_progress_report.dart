@@ -63,12 +63,16 @@ class ProgressReportApproval {
     required this.action,
     required this.createdAt,
     this.comment,
+    this.proposedProgress,
   });
 
   final UserRole? role;
   final String userId;
   final String action;
   final String? comment;
+
+  /// Avance de la tarea que propone el Gestor; el Admin decide el final.
+  final num? proposedProgress;
   final Timestamp? createdAt;
 
   factory ProgressReportApproval.fromMap(Map<String, dynamic> data) =>
@@ -77,6 +81,7 @@ class ProgressReportApproval {
         userId: data['userId'] as String? ?? '',
         action: data['action'] as String? ?? '',
         comment: data['comment'] as String?,
+        proposedProgress: data['proposedProgress'] as num?,
         createdAt: data['createdAt'] as Timestamp?,
       );
 }

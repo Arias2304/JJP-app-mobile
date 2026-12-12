@@ -131,19 +131,19 @@ class TaskCommentValidation {
   }) {
     final messageError = TaskCommentValidation.message(message);
     if (messageError != null) return messageError;
-    if (!actor.isActive) return 'Tu usuario no estÃ¡ activo.';
+    if (!actor.isActive) return 'Tu usuario no está activo.';
     if (actor.role == UserRole.worker) {
       if (!isActiveProjectWorker || !task.assignedUserIds.contains(actor.uid)) {
         return 'No tienes permiso para comentar en esta tarea.';
       }
       if (type != TaskCommentType.question && type != TaskCommentType.comment) {
-        return 'Selecciona una duda o comentario vÃ¡lido.';
+        return 'Selecciona una duda o comentario válido.';
       }
       return null;
     }
-    if (actor.role == UserRole.supervisor) {
+    if (actor.role == UserRole.supervisor || actor.role == UserRole.manager) {
       return type == TaskCommentType.reply
-          ? 'Selecciona una duda o comentario vÃ¡lido.'
+          ? 'Selecciona una duda o comentario válido.'
           : null;
     }
     return 'No tienes permiso para crear comentarios internos.';
@@ -158,7 +158,7 @@ class TaskCommentValidation {
     final messageError = TaskCommentValidation.message(message);
     if (messageError != null) return messageError;
     if (root.status == TaskCommentStatus.closed) {
-      return 'Este hilo estÃ¡ cerrado y no acepta nuevas respuestas.';
+      return 'Este hilo está cerrado y no acepta nuevas respuestas.';
     }
     if (!actor.isActive || !mayParticipate) {
       return 'No tienes permiso para responder este hilo.';

@@ -436,3 +436,103 @@ describe("aprobación del supervisor según visibilidad", () => {
     await assertSucceeds(approve("pending_admin"));
   });
 });
+
+describe("correcciones QA 2026-12-12 (segunda tanda)", () => {
+  async function seedTaskAndReport(status = "pending_manager") {
+    await env.withSecurityRulesDisabled(async (c) => {
+      const store = c.firestore();
+      await setDoc(doc(store, "tasks", "tq"), {...newTask("admin")});
+      await setDoc(doc(store, "task_progress_reports", "rq"), {
+        projectId: PROJECT, taskId: "tq", objectiveId: "o1", createdBy: "worker",
+        description: "Avance", workDate: Timestamp.now(), status,
+        photos: [{url: "u"}], photoCount: 1, createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
+        approvalHistory: {}, rejectedByRole: null, rejectedBy: null, rejectedAt: null,
+        rejectionComment: null, returnToRole: null, appliedObjectiveProgress: null,
+      });
+      await setDoc(doc(store, "task_comments", "th1"), {
+        projectId: PROJECT, taskId: "tq", threadId: "th1", parentCommentId: null,
+        authorId: "worker", authorRole: "worker", message: "Duda", targetRole: "supervisor",
+        type: "question", status: "open", createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
+      });
+      await setDoc(doc(store, "task_comments", "th1r"), {
+        projectId: PROJECT, taskId: "tq", threadId: "th1", parentCommentId: "th1",
+        authorId: "supervisor", authorRole: "supervisor", message: "Respuesta", targetRole: "worker",
+        type: "reply", status: "open", createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
+      });
+    });
+  }
+
+  test("Gestor consulta reportes y objetivos por tarea y aprueba con propuesta", async () => {
+    await seedTaskAndReport();
+    const store = db("manager");
+    await assertSucceeds(getDocs(query(collection(store, "task_objectives"), where("taskId", "==", "tq"))));
+    await assertSucceeds(getDocs(query(collection(store, "task_progress_reports"), where("taskId", "==", "tq"))));
+    await assertSucceeds(updateDoc(doc(store, "task_progress_reports", "rq"), {
+      status: "pending_admin", updatedAt: serverTimestamp(), appliedObjectiveProgress: null,
+      "approvalHistory.manager": {role: "manager", userId: "manager", action: "approved",
+        comment: null, proposedProgress: 40, createdAt: serverTimestamp()},
+    }));
+  });
+
+  test("Gestor lee y responde comentarios de su obra", async () => {
+    await seedTaskAndReport();
+    const store = db("manager");
+    await assertSucceeds(getDocs(query(collection(store, "task_comments"),
+      where("projectId", "==", PROJECT), where("taskId", "==", "tq"), where("parentCommentId", "==", null))));
+    await assertSucceeds(getDocs(query(collection(store, "task_comments"),
+      where("projectId", "==", PROJECT), where("threadId", "==", "th1"))));
+    await assertSucceeds(setDoc(doc(store, "task_comments", "mr1"), {
+      projectId: PROJECT, taskId: "tq", threadId: "th1", parentCommentId: "th1",
+      authorId: "manager", authorRole: "manager", message: "Ok", targetRole: "worker",
+      type: "reply", status: "open", createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+  });
+
+  test("Trabajador lee sus hilos y las respuestas, no los de otro", async () => {
+    await seedTaskAndReport();
+    const store = db("worker");
+    await assertSucceeds(getDocs(query(collection(store, "task_comments"),
+      where("projectId", "==", PROJECT), where("taskId", "==", "tq"),
+      where("parentCommentId", "==", null), where("authorId", "==", "worker"))));
+    await assertSucceeds(getDocs(query(collection(store, "task_comments"),
+      where("projectId", "==", PROJECT), where("threadId", "==", "th1"))));
+    await assertFails(getDocs(query(collection(db("worker2"), "task_comments"),
+      where("projectId", "==", PROJECT), where("threadId", "==", "th1"))));
+  });
+
+  test("Supervisor solo cambia el trabajador responsable", async () => {
+    await seedTaskAndReport();
+    const store = db("supervisor");
+    await assertSucceeds(updateDoc(doc(store, "tasks", "tq"), {
+      assignedUserIds: ["worker2"], updatedAt: serverTimestamp()}));
+    await assertFails(updateDoc(doc(store, "tasks", "tq"), {
+      title: "Otro título", updatedAt: serverTimestamp()}));
+    await assertSucceeds(updateDoc(doc(db("manager"), "tasks", "tq"), {
+      title: "Otro título", updatedAt: serverTimestamp()}));
+  });
+
+  const clientActivity = (progress) => ({
+    projectId: PROJECT, objectiveId: "o1", objectiveTitle: "Entregar cocina", objectiveOrder: 0,
+    title: "Instalación hidráulica", order: 0, progressPercentage: progress, isPublished: true,
+    updatedAt: serverTimestamp(),
+  });
+  test("solo Admin publica el avance por actividades y el cliente lo lee", async () => {
+    await assertSucceeds(setDoc(doc(db("admin"), "client_project_activities", "a1"), clientActivity(30)));
+    await assertFails(setDoc(doc(db("manager"), "client_project_activities", "a1"), clientActivity(60)));
+    await assertFails(setDoc(doc(db("admin"), "client_project_activities", "a1"),
+      {...clientActivity(30), unitPrice: 1000}));
+    await assertSucceeds(getDocs(query(collection(db("client"), "client_project_activities"),
+      where("projectId", "==", PROJECT), where("isPublished", "==", true))));
+    await assertFails(getDocs(query(collection(db("worker"), "client_project_activities"),
+      where("projectId", "==", PROJECT), where("isPublished", "==", true))));
+  });
+
+  test("el trabajador asignado lee la ficha básica de su obra", async () => {
+    await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), "client_projects", PROJECT), {
+      projectId: PROJECT, projectNumber: "1", name: "Apto", complexName: "C", address: "A",
+      city: "Bogotá D.C.", startDate: Timestamp.now(), estimatedEndDate: Timestamp.now(), status: "started",
+    }));
+    await assertSucceeds(getDoc(doc(db("worker"), "client_projects", PROJECT)));
+    await assertFails(getDoc(doc(db("otherSupervisor"), "client_projects", PROJECT)));
+  });
+});

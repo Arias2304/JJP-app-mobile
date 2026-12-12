@@ -1,8 +1,10 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../../projects/domain/task_payment.dart';
 import 'quote_weights.dart';
 
-/// Ítem de una cotización. En la obra se convierte en una actividad.
+/// Ítem de una cotización. En la obra se convierte en una tarea de la
+/// actividad de su capítulo.
 class QuoteItem {
   const QuoteItem({
     required this.description,
@@ -12,21 +14,43 @@ class QuoteItem {
     this.observation = '',
     this.included = true,
     this.activityId,
+    this.taskId,
     this.weight,
+    this.internalValue,
   });
 
   final String description, unit, observation;
   final num quantity, unitPrice;
 
-  /// Peso manual de la actividad dentro de su objetivo (%). Null: se reparte
+  /// Peso manual de la tarea dentro de su actividad (%). Null: se reparte
   /// automáticamente según el valor.
   final num? weight;
+
+  /// Cotización interna opcional del ítem: lo que realmente le cuesta la
+  /// tarea a JJP (solo Admin). No se guarda en project_quotes (que el Gestor
+  /// lee): al importar se vuelve el valor interno de la tarea en
+  /// task_payments, que solo lee el Admin.
+  final num? internalValue;
 
   /// Si se importa a la obra. Los ítems con cantidad 0 o vacía (opciones no
   /// contratadas) llegan desmarcados, salvo que tengan observación
   /// (por ejemplo "OBSEQUIO").
   final bool included;
+
+  /// Tarea creada para el ítem al importar.
+  final String? taskId;
+
+  /// Solo en cotizaciones importadas antes del 2026-12-12, cuando cada ítem
+  /// era una actividad (sin tarea).
   final String? activityId;
+
+  /// Lo pagado a trabajadores por este ítem: el pago de su tarea o, en
+  /// cotizaciones antiguas, los de las tareas de su actividad.
+  num workerPay(Iterable<TaskPayment> payments) => taskId != null
+      ? payments
+          .where((payment) => payment.taskId == taskId)
+          .fold<num>(0, (total, payment) => total + payment.amount)
+      : InternalQuoteLine.payFor(activityId, payments);
 
   num get value => (quantity * unitPrice).round();
 
@@ -38,7 +62,9 @@ class QuoteItem {
           String? observation,
           bool? included,
           String? activityId,
-          num? Function()? weight}) =>
+          String? taskId,
+          num? Function()? weight,
+          num? Function()? internalValue}) =>
       QuoteItem(
           description: description ?? this.description,
           quantity: quantity ?? this.quantity,
@@ -47,7 +73,10 @@ class QuoteItem {
           observation: observation ?? this.observation,
           included: included ?? this.included,
           activityId: activityId ?? this.activityId,
-          weight: weight == null ? this.weight : weight());
+          taskId: taskId ?? this.taskId,
+          weight: weight == null ? this.weight : weight(),
+          internalValue:
+              internalValue == null ? this.internalValue : internalValue());
 
   Map<String, dynamic> toMap() => {
         'description': description,
@@ -56,7 +85,8 @@ class QuoteItem {
         'unitPrice': unitPrice,
         'value': value,
         'observation': observation,
-        'activityId': activityId,
+        if (activityId != null) 'activityId': activityId,
+        if (taskId != null) 'taskId': taskId,
         if (weight != null) 'weight': weight,
       };
 
@@ -67,24 +97,38 @@ class QuoteItem {
         unitPrice: data['unitPrice'] as num? ?? 0,
         observation: data['observation'] as String? ?? '',
         activityId: data['activityId'] as String?,
+        taskId: data['taskId'] as String?,
         weight: data['weight'] as num?,
       );
 }
 
 /// Capítulo de la cotización (OBRA CIVIL, CARPINTERÍA...). En la obra se
-/// convierte en un objetivo.
+/// convierte en una actividad del objetivo de la cotización.
 class QuoteChapter {
   const QuoteChapter(
       {required this.title,
       required this.items,
+      this.activityId,
       this.objectiveId,
       this.weight});
 
   final String title;
   final List<QuoteItem> items;
+
+  /// Actividad creada para el capítulo al importar.
+  final String? activityId;
+
+  /// Solo en cotizaciones importadas antes del 2026-12-12, cuando cada
+  /// capítulo era un objetivo.
   final String? objectiveId;
 
-  /// Peso manual del objetivo en la obra (%). Null: automático por valor.
+  /// Lo pagado a trabajadores en el capítulo: las tareas de su actividad
+  /// (también las creadas a mano) o, en cotizaciones antiguas, sus ítems.
+  num workerPay(Iterable<TaskPayment> payments) => activityId != null
+      ? InternalQuoteLine.payFor(activityId, payments)
+      : items.fold<num>(0, (total, item) => total + item.workerPay(payments));
+
+  /// Peso manual de la actividad en la obra (%). Null: automático por valor.
   final num? weight;
 
   List<QuoteItem> get includedItems =>
@@ -95,12 +139,13 @@ class QuoteChapter {
   QuoteChapter copyWith(
           {String? title,
           List<QuoteItem>? items,
-          String? objectiveId,
+          String? activityId,
           num? Function()? weight}) =>
       QuoteChapter(
           title: title ?? this.title,
           items: items ?? this.items,
-          objectiveId: objectiveId ?? this.objectiveId,
+          activityId: activityId ?? this.activityId,
+          objectiveId: objectiveId,
           weight: weight == null ? this.weight : weight());
 
   /// Pesos de los ítems marcados, en su orden: los manuales se respetan y el
@@ -113,12 +158,14 @@ class QuoteChapter {
         'title': title,
         'subtotal': subtotal,
         if (weight != null) 'weight': weight,
-        'objectiveId': objectiveId,
+        if (activityId != null) 'activityId': activityId,
+        if (objectiveId != null) 'objectiveId': objectiveId,
         'items': includedItems.map((item) => item.toMap()).toList(),
       };
 
   factory QuoteChapter.fromMap(Map<String, dynamic> data) => QuoteChapter(
         title: data['title'] as String? ?? '',
+        activityId: data['activityId'] as String?,
         objectiveId: data['objectiveId'] as String?,
         items: (data['items'] as List? ?? const [])
             .whereType<Map>()
@@ -193,7 +240,7 @@ class ProjectQuote {
   String? validateWeights() {
     final chapterError = QuoteWeights.validate(
         includedChapters.map((chapter) => chapter.weight).toList());
-    if (chapterError != null) return 'Objetivos: $chapterError';
+    if (chapterError != null) return 'Actividades: $chapterError';
     for (final chapter in includedChapters) {
       final error = QuoteWeights.validate(
           chapter.includedItems.map((item) => item.weight).toList());
@@ -206,6 +253,19 @@ class ProjectQuote {
   /// o, si no lo trae, la suma de los ítems seleccionados. Se guarda como
   /// presupuesto del cliente en project_financials.
   num get clientBudgetAmount => (quotedTotal ?? includedSubtotal).round();
+
+  /// Nombre del plan para títulos y bitácora.
+  String get label => planLabel.isEmpty ? sheetName : planLabel;
+
+  /// Actividades de la obra que vienen de la cotización (en las antiguas,
+  /// las de cada ítem).
+  Set<String> get activityIds => {
+        for (final chapter in chapters) ...[
+          if (chapter.activityId != null) chapter.activityId!,
+          for (final item in chapter.items)
+            if (item.activityId != null) item.activityId!,
+        ]
+      };
 
   ProjectQuote copyWith({List<QuoteChapter>? chapters, String? fileName}) =>
       ProjectQuote(

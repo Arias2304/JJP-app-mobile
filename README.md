@@ -798,16 +798,23 @@ Cargar cotización (Excel)**. Lee el archivo del cotizador (`COTIZADOR JJP
 - Se ofrecen las hojas **visibles** que tengan la tabla `ITEM / DESCRIPCION /
   CANT` (ESSENTIAL, PREMIUM...). Si hay varias, la app pregunta **qué plan se
   contrató**. Las hojas ocultas (BASE, MANO DE OBRA...) se ignoran.
-- **Capítulo → objetivo**, **ítem → actividad**. Las tareas se crean después
-  a mano.
+- **Capítulo → actividad**, **ítem → tarea** (desde 2026-12-12). Toda la
+  cotización queda bajo **un solo objetivo** ("Cotización <plan>", peso 100).
+  Las tareas nacen sin trabajadores, prioridad media y con fecha límite en la
+  entrega estimada de la obra; se asignan después. La importación suma las
+  tareas a `totalTasks` de la obra, todo en una sola transacción.
 - Ítems con cantidad 0 o vacía (opciones no contratadas) llegan desmarcados;
   los que tienen observación (p. ej. `OBSEQUIO`) se incluyen. En la vista
   previa se pueden marcar/desmarcar ítems y corregir nombres.
-- Pesos internos sugeridos: proporcionales al valor (objetivos por subtotal
-  del capítulo, actividades por valor del ítem), con dos decimales y suma
+- Pesos internos sugeridos: proporcionales al valor (actividades por subtotal
+  del capítulo, tareas por valor del ítem), con dos decimales y suma
   100. Un ítem de valor 0 recibe 1 %. El Gestor puede ajustarlos.
-- Las actividades solo llevan la cantidad cotizada en su descripción, nunca
+- Las tareas solo llevan la cantidad cotizada en su descripción, nunca
   valores en pesos (el Supervisor las lee).
+- Cotizaciones importadas antes del cambio (capítulo = objetivo, ítem =
+  actividad) siguen leyéndose igual; no se migran. En la cotización interna
+  el pago de un ítem es el de su tarea (en las antiguas, las tareas de su
+  actividad).
 - Los valores (cantidad, unidad, valor unitario, valor, subtotal, AIU, IVA,
   total) y los datos de referencia (cliente cotizado, conjunto, m², plan,
   plazo en días hábiles) quedan en `project_quotes/{projectId}`, legible solo
@@ -973,3 +980,82 @@ Validación manual:
    trabajadores: se crea y la actividad pasa a "0 de 1 tareas".
 2. Como Gestor no aparecen Información de obra, Equipo ni los valores.
 3. El historial aparece cerrado y se abre al tocarlo.
+
+### Cotización: capítulo → actividad, ítem → tarea (2026-12-12)
+
+Al importar el Excel, cada capítulo (OBRA CIVIL, CARPINTERÍA...) es una
+**actividad** y cada ítem (Desmontes y demoliciones, Revestimiento...) una
+**tarea** de esa actividad, todo bajo un único objetivo "Cotización <plan>".
+No cambian reglas ni índices (el Admin ya puede crear tareas y actualizar la
+obra); no hace falta desplegar nada.
+
+Validación manual:
+
+1. Admin → Nueva obra → Cotización → cargar el Excel → Crear obra: la obra
+   tiene un objetivo "Cotización ...", una actividad por capítulo y una tarea
+   por ítem marcado, sin trabajadores; el contador de tareas de la obra
+   coincide con los ítems.
+2. Abrir una tarea importada → asignarle trabajadores y fechas: se guarda.
+3. Admin → Cotización → Interna: registrar un pago en una tarea importada y
+   verlo como "Pagado" en su ítem y en su capítulo.
+4. Una obra con cotización importada antes del cambio sigue mostrando su
+   cotización y sus pagos.
+
+## Correcciones de QA (12 de diciembre de 2026, tercera tanda)
+
+- **El Gestor no podía aprobar avances:** al aprobar, la app consultaba
+  `task_objectives` por `taskId` y la regla no lo dejaba (solo tenía el caso
+  del Supervisor). Ahora existe `isManagerForTask` en `task_objectives` y en
+  `task_progress_reports`, y Supervisor/Gestor ya no hacen esa consulta.
+- **Aprobar avance por rol:** el Supervisor solo deja un comentario
+  opcional. El Gestor puede proponer el % de la tarea (queda en
+  `approvalHistory.manager.proposedProgress`) y el Admin decide el % final
+  (el diálogo se precarga con la propuesta). Las fotos del avance se abren
+  en grande al tocarlas.
+- **Lo que ve el cliente:** se quitó "Información para el cliente" (progreso
+  y mensaje a mano). Ahora el Admin, al aprobar un avance, elige **Mostrar
+  este avance al cliente** y **Mostrar también las fotos**. El cliente ve los
+  mismos objetivos y actividades, sin valores, con una barra por actividad
+  (nueva colección `client_project_activities`, escrita solo por el Admin)
+  y el avance general en `client_project_status`. En la obra, la sección
+  **Avance para el cliente** (solo Admin) muestra lo publicado frente al
+  avance interno y permite "Mostrar al cliente" por actividad, "Actualizar
+  actividades" o "Publicar todo el avance actual".
+- **Comentarios y dudas:** el Gestor lee, abre y responde hilos de sus
+  obras; el trabajador ve sus hilos y las respuestas (antes la consulta del
+  hilo era rechazada). Se arreglaron los textos con tildes dañadas
+  ("AÃºn no hay comentarios").
+- **Supervisor:** en "Editar tarea" solo cambia el trabajador responsable
+  (también lo exige la regla de `tasks`). Se quitó la sección
+  "Responsables" del detalle de tarea.
+- **Trabajador:** "Mis tareas" agrupa por obra y muestra las obras donde está
+  asignado aunque aún no tenga tareas (lee la ficha básica
+  `client_projects`, sin valores). Si sigue viendo "Aún no tienes tareas
+  asignadas en esta obra", falta asignarlo como trabajador responsable en
+  cada tarea.
+- **Gestor:** ya no ve "Información financiera"; su sección se llama
+  **Actividades obra**.
+- **Cotización interna opcional:** al editar una tarea antes de importar el
+  Excel, el Admin puede escribir la **cotización interna** (lo que la tarea
+  vale realmente). El valor cotizado al cliente no cambia; la interna se
+  guarda como valor interno de la tarea (`task_payments`, solo Admin) y se ve
+  en Cotización → Interna.
+
+Despliegue (lo ejecuta el usuario):
+
+```bash
+firebase deploy --only firestore:rules
+```
+
+Validación manual:
+
+1. Gestor → avance pendiente de gestor → Aprobar avance (con o sin %
+   propuesto): pasa a pendiente del Admin.
+2. Supervisor → aprobar: el diálogo solo pide comentario. Tocar la foto la
+   abre en grande.
+3. Admin → aprobar con "Mostrar al cliente" y "fotos": el cliente ve la
+   barra de esa actividad y la foto en su galería.
+4. Gestor y trabajador abren "Comentarios y dudas" sin error de permisos.
+5. Supervisor → Editar tarea: solo aparece el trabajador responsable.
+6. Trabajador asignado a una obra sin tareas: la obra aparece en "Mis
+   tareas" con "Aún no tienes tareas asignadas en esta obra".

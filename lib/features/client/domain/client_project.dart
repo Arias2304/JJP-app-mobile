@@ -19,7 +19,8 @@ class ClientProject {
   final String id, projectNumber, name, complexName, address, city, status;
   final DateTime startDate, estimatedEndDate;
 
-  factory ClientProject.fromFirestore(DocumentSnapshot<Map<String, dynamic>> doc) {
+  factory ClientProject.fromFirestore(
+      DocumentSnapshot<Map<String, dynamic>> doc) {
     final data = doc.data() ?? const <String, dynamic>{};
     DateTime date(String key) =>
         (data[key] as Timestamp?)?.toDate() ?? DateTime.now();

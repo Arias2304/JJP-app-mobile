@@ -64,9 +64,8 @@ class _RegisterProgressReportPageState
         .where((objective) => objective.status != TaskObjectiveStatus.completed)
         .toList();
     final isHierarchicalTask = taskValue?.activityId != null;
-    final effectiveObjectiveId = isHierarchicalTask
-        ? taskValue?.objectiveId
-        : _objectiveId;
+    final effectiveObjectiveId =
+        isHierarchicalTask ? taskValue?.objectiveId : _objectiveId;
     final selectedObjective = activeObjectives
         .where((objective) => objective.id == _objectiveId)
         .firstOrNull;
@@ -96,7 +95,9 @@ class _RegisterProgressReportPageState
           children: [
             _ContextField(
                 label: 'OBRA',
-                value: taskValue.projectName ?? projectValue?.name ?? 'Obra asignada'),
+                value: taskValue.projectName ??
+                    projectValue?.name ??
+                    'Obra asignada'),
             const SizedBox(height: 12),
             _ContextField(label: 'TAREA', value: taskValue.title),
             const SizedBox(height: 18),
@@ -111,9 +112,10 @@ class _RegisterProgressReportPageState
                     style: TextStyle(color: AppColors.danger)),
               )
             else if (isHierarchicalTask)
-              const AppCard(child: Text(
-                  'El avance se registrará para la tarea y será aplicado solo tras la aprobación final.',
-                  style: TextStyle(color: AppColors.muted)))
+              const AppCard(
+                  child: Text(
+                      'El avance se registrará para la tarea y será aplicado solo tras la aprobación final.',
+                      style: TextStyle(color: AppColors.muted)))
             else if (activeObjectives.isEmpty)
               const AppCard(
                 child: Text(

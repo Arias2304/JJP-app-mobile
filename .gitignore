@@ -16,3 +16,6 @@ android/app/qa-release.keystore
 analysis-out.txt
 rules-tests/node_modules/
 *-debug.log
+
+# Cuentas del emulador local de Firebase (solo locales)
+emulator/cuentas-emulador.json

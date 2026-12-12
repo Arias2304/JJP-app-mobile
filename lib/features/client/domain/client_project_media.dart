@@ -56,7 +56,8 @@ abstract final class ClientMediaPublicationValidation {
     required String reportId,
     required String path,
     required String fileName,
-  }) => path ==
+  }) =>
+      path ==
       'projects/$projectId/tasks/$taskId/progress_reports/$reportId/$fileName';
 
   static bool isSafeFileName(String value) =>

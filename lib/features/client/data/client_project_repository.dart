@@ -16,6 +16,10 @@ import '../../project_timeline/domain/project_timeline_event.dart';
 
 abstract interface class ClientProjectRepository {
   Stream<List<ClientProject>> watchForClient(String userId);
+
+  /// Obras donde [userId] es trabajador activo (ficha básica: nombre,
+  /// conjunto, ciudad, fechas), aunque aún no tenga tareas.
+  Stream<List<ClientProject>> watchForWorker(String userId);
   Stream<ClientProject?> watchProject(String projectId);
   Stream<ClientProjectStatus?> watchStatus(String projectId);
   Stream<List<ClientMilestone>> watchPublishedMilestones(String projectId);
@@ -48,7 +52,8 @@ class FirestoreClientProjectRepository implements ClientProjectRepository {
       _firestore.collection('client_project_status');
   CollectionReference<Map<String, dynamic>> get _milestones =>
       _firestore.collection('client_project_milestones');
-  ProjectTimelineRepository get _timeline => FirestoreProjectTimelineRepository(_firestore);
+  ProjectTimelineRepository get _timeline =>
+      FirestoreProjectTimelineRepository(_firestore);
 
   Map<String, dynamic> _safeProject(Project project) => {
         'projectId': project.id,
@@ -63,9 +68,18 @@ class FirestoreClientProjectRepository implements ClientProjectRepository {
       };
 
   @override
-  Stream<List<ClientProject>> watchForClient(String userId) => _members
+  Stream<List<ClientProject>> watchForClient(String userId) =>
+      _watchMemberProjects(userId, 'client');
+
+  @override
+  Stream<List<ClientProject>> watchForWorker(String userId) =>
+      _watchMemberProjects(userId, 'worker');
+
+  Stream<List<ClientProject>> _watchMemberProjects(
+          String userId, String projectRole) =>
+      _members
           .where('userId', isEqualTo: userId)
-          .where('projectRole', isEqualTo: 'client')
+          .where('projectRole', isEqualTo: projectRole)
           .where('isActive', isEqualTo: true)
           .snapshots()
           .asyncMap((members) async {
@@ -158,13 +172,18 @@ class FirestoreClientProjectRepository implements ClientProjectRepository {
       transaction.set(_projects.doc(project.id), _safeProject(project),
           SetOptions(merge: true));
     });
-    await _timeline.recordEvent(ProjectTimelineEventDraft(
-      projectId: project.id, type: ProjectTimelineEventType.clientProgressPublished,
-      title: 'Actualización publicada al cliente',
-      description: '${actor.fullName} publicó una actualización para el cliente.',
-      entityType: TimelineEntityType.clientStatus, entityId: project.id,
-      metadata: {'clientProgressPercentage': progressPercentage},
-    ), actor);
+    await _timeline.recordEvent(
+        ProjectTimelineEventDraft(
+          projectId: project.id,
+          type: ProjectTimelineEventType.clientProgressPublished,
+          title: 'Actualización publicada al cliente',
+          description:
+              '${actor.fullName} publicó una actualización para el cliente.',
+          entityType: TimelineEntityType.clientStatus,
+          entityId: project.id,
+          metadata: {'clientProgressPercentage': progressPercentage},
+        ),
+        actor);
     for (final clientId in project.clientIds.toSet()) {
       try {
         await _notifications.notify(
@@ -223,13 +242,18 @@ class FirestoreClientProjectRepository implements ClientProjectRepository {
     batch.set(reference, values, SetOptions(merge: true));
     await batch.commit();
     if (isPublished) {
-      await _timeline.recordEvent(ProjectTimelineEventDraft(
-        projectId: project.id, type: ProjectTimelineEventType.clientMilestonePublished,
-        title: 'Hito publicado al cliente',
-        description: '${actor.fullName} publicó al cliente la actividad ${activity.title}.',
-        entityType: TimelineEntityType.clientMilestone, entityId: activity.id,
-        metadata: {'activityTitle': activity.title},
-      ), actor);
+      await _timeline.recordEvent(
+          ProjectTimelineEventDraft(
+            projectId: project.id,
+            type: ProjectTimelineEventType.clientMilestonePublished,
+            title: 'Hito publicado al cliente',
+            description:
+                '${actor.fullName} publicó al cliente la actividad ${activity.title}.',
+            entityType: TimelineEntityType.clientMilestone,
+            entityId: activity.id,
+            metadata: {'activityTitle': activity.title},
+          ),
+          actor);
     }
   }
 }
