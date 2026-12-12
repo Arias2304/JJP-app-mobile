@@ -283,8 +283,12 @@ class _OperationalTaskFormPageState
             const SizedBox(height: 20),
             FilledButton.icon(
                 icon: const Icon(Icons.save_outlined),
-                label: const Text('Crear tarea'),
-                onPressed: actor == null || role == null
+                label: Text(ref.watch(operationalTaskActionProvider).isLoading
+                    ? 'Creando...'
+                    : 'Crear tarea'),
+                onPressed: actor == null ||
+                        role == null ||
+                        ref.watch(operationalTaskActionProvider).isLoading
                     ? null
                     : () async {
                         if (!_form.currentState!.validate()) return;
@@ -319,7 +323,14 @@ class _OperationalTaskFormPageState
                                 assignee);
                         if (!context.mounted) return;
                         if (ok) {
-                          context.pop();
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                              content: Text(
+                                  'Tarea operativa "${_title.text.trim()}" creada y asignada a ${assignee.fullName}.')));
+                          // Vuelve a la lista aunque el formulario se haya
+                          // abierto sin pantalla anterior.
+                          context.canPop()
+                              ? context.pop()
+                              : context.go('/operational-tasks');
                         } else {
                           _notice(
                               '${ref.read(operationalTaskActionProvider).error}');

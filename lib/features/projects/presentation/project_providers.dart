@@ -49,7 +49,7 @@ final projectFinancialsProvider =
   }
   if (user.role == UserRole.manager) {
     final project = ref.watch(projectProvider(projectId)).valueOrNull;
-    if (project == null || project.managerId != user.uid) {
+    if (project == null || !project.isManagedBy(user.uid)) {
       return Stream.value(null);
     }
   } else if (user.role != UserRole.admin) {
@@ -77,9 +77,22 @@ final projectInternalProgressProvider =
 final projectMembersProvider = StreamProvider.autoDispose
     .family<List<ProjectMember>, String>(
         (ref, id) => ref.watch(projectRepositoryProvider).watchMembers(id));
+/// Oculta las tareas que el Admin no deja ver al rol del usuario. Las reglas
+/// niegan abrirlas (get); las listas se filtran aquí porque Firestore no
+/// puede consultar "no está oculta" sin perder las tareas antiguas.
+List<ProjectTask> _visibleTasks(Ref ref, List<ProjectTask> tasks) {
+  final role = ref.read(currentUserProvider)?.role?.value;
+  return tasks.where((task) => task.visibleTo(role)).toList();
+}
+
 final projectTasksProvider = StreamProvider.autoDispose
-    .family<List<ProjectTask>, String>(
-        (ref, id) => ref.watch(taskRepositoryProvider).watchForProject(id));
+    .family<List<ProjectTask>, String>((ref, id) {
+  ref.watch(currentUserProvider);
+  return ref
+      .watch(taskRepositoryProvider)
+      .watchForProject(id)
+      .map((tasks) => _visibleTasks(ref, tasks));
+});
 final projectObjectivesProvider = StreamProvider.autoDispose
     .family<List<ProjectObjective>, String>((ref, projectId) => ref
         .watch(projectObjectiveRepositoryProvider)
@@ -105,9 +118,13 @@ final selectedActivityTemplateIdsProvider =
     StateProvider.autoDispose.family<Set<String>, String>((ref, _) => <String>{});
 final activityTasksProvider = StreamProvider.autoDispose
     .family<List<ProjectTask>, ({String activityId, String projectId})>(
-        (ref, ids) => ref
-            .watch(taskRepositoryProvider)
-            .watchByActivity(ids.activityId, ids.projectId));
+        (ref, ids) {
+  ref.watch(currentUserProvider);
+  return ref
+      .watch(taskRepositoryProvider)
+      .watchByActivity(ids.activityId, ids.projectId)
+      .map((tasks) => _visibleTasks(ref, tasks));
+});
 final myActivityTasksProvider = StreamProvider.autoDispose
     .family<List<ProjectTask>, ({String activityId, String projectId})>(
         (ref, ids) {
@@ -227,16 +244,16 @@ class ProjectActionController extends StateNotifier<AsyncValue<void>> {
     }
   }
 
-  Future<bool> setMembers(Project project, String managerId, String supervisorId,
-      List<String> clients, List<String> workers) async {
+  Future<bool> setMembers(Project project, List<String> managers,
+      List<String> supervisors, List<String> clients, List<String> workers) async {
     final actor = ref.read(currentUserProvider);
     if (actor == null) return false;
     state = const AsyncLoading<void>();
     try {
       await ref.read(projectRepositoryProvider).setMembers(
           project: project,
-          managerId: managerId,
-          supervisorId: supervisorId,
+          managerIds: managers,
+          supervisorIds: supervisors,
           clientIds: clients,
           workerIds: workers,
           actor: actor);

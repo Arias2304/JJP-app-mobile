@@ -70,6 +70,21 @@ class FirestoreTaskProgressReportRepository
     try { await notification; } catch (_) {}
   }
 
+  /// Responsables de un rol en la obra (principal + listas).
+  static List<String> _people(
+      Map<String, dynamic> project, String single, String many) {
+    final first = project[single] as String? ?? '';
+    return {
+      if (first.isNotEmpty) first,
+      ...List<String>.from(project[many] as List? ?? const []),
+    }.toList();
+  }
+
+  static List<String> _managersOf(Map<String, dynamic> project) =>
+      _people(project, 'managerId', 'managerIds');
+  static List<String> _supervisorsOf(Map<String, dynamic> project) =>
+      _people(project, 'supervisorId', 'supervisorIds');
+
   @override
   Stream<List<TaskProgressReport>> watchForTask(
       String taskId, String projectId, UserProfile actor) {
@@ -146,8 +161,8 @@ class FirestoreTaskProgressReportRepository
     }
     final assigned = switch (actor.role!) {
       UserRole.admin => true,
-      UserRole.supervisor => project['supervisorId'] == actor.uid,
-      UserRole.manager => project['managerId'] == actor.uid,
+      UserRole.supervisor => _supervisorsOf(project).contains(actor.uid),
+      UserRole.manager => _managersOf(project).contains(actor.uid),
       _ => false,
     };
     if (!assigned) {
@@ -180,6 +195,7 @@ class FirestoreTaskProgressReportRepository
     final projectSnapshot = await _projects.doc(initialReport.projectId).get();
     await _ensureReviewer(actor, initialReport.projectId);
     final initialObjectives = await _objectivesForTask(initialReport.taskId);
+    TaskProgressReportStatus? nextStatus;
     await _firestore.runTransaction((transaction) async {
       final reportDoc = await transaction.get(_reports.doc(reportId));
       if (!reportDoc.exists) throw StateError('El reporte ya no existe.');
@@ -191,8 +207,17 @@ class FirestoreTaskProgressReportRepository
         throw StateError('Este reporte ya fue revisado o no te corresponde.');
       }
       if (actor.role != UserRole.admin) {
+        var next = _nextStatusFor(actor.role!);
+        if (actor.role == UserRole.supervisor) {
+          // Si el Admin ocultó la tarea a los gestores, pasa directo al Admin.
+          final taskDoc = await transaction.get(_tasks.doc(report.taskId));
+          next = ProgressReportFlow.afterSupervisor(
+              hiddenFromManagers:
+                  taskDoc.data()?['hiddenFromManagers'] as bool? ?? false);
+          nextStatus = next;
+        }
         transaction.update(reportDoc.reference, {
-          'status': _nextStatusFor(actor.role!).value,
+          'status': next.value,
           'approvalHistory.${actor.role!.value}': {
             'role': actor.role!.value,
             'userId': actor.uid,
@@ -424,20 +449,25 @@ class FirestoreTaskProgressReportRepository
       }
     }
     final project = projectSnapshot.data() ?? const <String, dynamic>{};
-    final recipient = switch (actor.role) {
-      UserRole.supervisor => project['managerId'] as String? ?? '',
-      // The project creator is the explicit administrative fallback in this
-      // data model; there is no per-project admin assignee.
-      UserRole.manager => project['createdBy'] as String? ?? '',
-      UserRole.admin => initialReport.createdBy,
-      _ => '',
+    final goesToAdmin = actor.role == UserRole.manager ||
+        nextStatus == TaskProgressReportStatus.pendingAdmin;
+    // The project creator is the explicit administrative fallback in this
+    // data model; there is no per-project admin assignee.
+    final recipients = switch (actor.role) {
+      UserRole.supervisor || UserRole.manager when goesToAdmin => [
+          if ((project['createdBy'] as String? ?? '').isNotEmpty)
+            project['createdBy'] as String
+        ],
+      UserRole.supervisor => _managersOf(project),
+      UserRole.admin => [initialReport.createdBy],
+      _ => const <String>[],
     };
-    if (recipient.isNotEmpty) {
-      final type = actor.role == UserRole.supervisor
-          ? NotificationType.progressPendingManager
-          : actor.role == UserRole.manager
+    for (final recipient in recipients) {
+      final type = actor.role == UserRole.admin
+          ? NotificationType.taskProgressApproved
+          : goesToAdmin
               ? NotificationType.progressPendingAdmin
-              : NotificationType.taskProgressApproved;
+              : NotificationType.progressPendingManager;
       await _notifySafely(_notifications.notify(
         recipientId: recipient,
         type: type,
@@ -517,13 +547,13 @@ class FirestoreTaskProgressReportRepository
       idempotencyKey: 'progress_rejected_${initialReport.id}_${actor.role!.value}',
     ), actor);
     final project = projectSnapshot.data() ?? const <String, dynamic>{};
-    final recipient = switch (actor.role) {
-      UserRole.supervisor => initialReport.createdBy,
-      UserRole.manager => project['supervisorId'] as String? ?? '',
-      UserRole.admin => project['managerId'] as String? ?? '',
-      _ => '',
+    final recipients = switch (actor.role) {
+      UserRole.supervisor => [initialReport.createdBy],
+      UserRole.manager => _supervisorsOf(project),
+      UserRole.admin => _managersOf(project),
+      _ => const <String>[],
     };
-    if (recipient.isNotEmpty) {
+    for (final recipient in recipients) {
       await _notifySafely(_notifications.notify(
         recipientId: recipient,
         type: NotificationType.taskProgressRejected,
@@ -554,7 +584,12 @@ class FirestoreTaskProgressReportRepository
       objectiveId: objectiveId,
     );
     if (validation != null) throw ArgumentError(validation);
-    final taskDoc = await _firestore.collection('tasks').doc(task.id).get();
+    // El trabajador no puede leer `tasks` (contiene pesos y avance interno):
+    // usa su proyección worker_task_views, mantenida por Cloud Functions.
+    final taskDoc = await _firestore
+        .collection('worker_task_views')
+        .doc('${actor.uid}_${task.id}')
+        .get();
     if (!taskDoc.exists) throw StateError('La tarea ya no está disponible.');
     final currentTask = ProjectTask.fromFirestore(taskDoc);
     if (currentTask.projectId != task.projectId) {
@@ -609,7 +644,9 @@ class FirestoreTaskProgressReportRepository
         createdBy: actor.uid,
         description: description.trim(),
         workDate: workDate,
-        status: TaskProgressReportStatus.pendingSupervisor,
+        status: ProgressReportFlow.entryStatus(
+            hiddenFromSupervisors: currentTask.hiddenFromSupervisors,
+            hiddenFromManagers: currentTask.hiddenFromManagers),
         photos: uploaded,
         photoCount: uploaded.length,
       );
@@ -633,32 +670,24 @@ class FirestoreTaskProgressReportRepository
         'createdAt': FieldValue.serverTimestamp(),
       });
       await batch.commit();
-      await _timeline.recordEvent(ProjectTimelineEventDraft(
-        projectId: report.projectId, type: ProjectTimelineEventType.progressSubmitted,
-        title: 'Nuevo avance registrado',
-        description: '${actor.fullName} registró un nuevo avance en ${currentTask.title}.',
-        entityType: TimelineEntityType.progressReport, entityId: report.id,
-        metadata: {'taskId': report.taskId, 'taskTitle': currentTask.title},
-        idempotencyKey: 'progress_submitted_${report.id}',
-      ), actor);
-      final project = await _projects.doc(currentTask.projectId).get();
-      final supervisorId = project.data()?['supervisorId'] as String? ?? '';
-      if (supervisorId.isNotEmpty) {
-        await _notifySafely(_notifications.notify(
-          recipientId: supervisorId,
-          type: NotificationType.progressPendingSupervisor,
-          title: 'Avance pendiente de revisión',
-          message: '${actor.fullName} registró un avance en ${currentTask.title}.',
-          entityType: NotificationEntityType.taskProgressReport,
-          entityId: report.id,
-          projectId: report.projectId,
-          metadata: {'taskId': report.taskId},
-        ));
-      }
     } catch (_) {
+      // Solo si el reporte no se guardó: después del commit las fotos ya son
+      // la evidencia del reporte y no se deben borrar.
       await _photos.deletePhotos(uploaded);
       rethrow;
     }
+    // La bitácora es secundaria: si falla, el avance ya quedó registrado.
+    await _notifySafely(_timeline.recordEvent(ProjectTimelineEventDraft(
+      projectId: currentTask.projectId, type: ProjectTimelineEventType.progressSubmitted,
+      title: 'Nuevo avance registrado',
+      description: '${actor.fullName} registró un nuevo avance en ${currentTask.title}.',
+      entityType: TimelineEntityType.progressReport, entityId: reportRef.id,
+      metadata: {'taskId': currentTask.id, 'taskTitle': currentTask.title},
+      idempotencyKey: 'progress_submitted_${reportRef.id}',
+    ), actor));
+    // La notificación a los revisores (todos los supervisores, o los gestores
+    // o el Admin si la tarea está oculta) la envía la Cloud Function
+    // notifyProgressReviewers: el trabajador no puede leer la obra.
   }
 }
 

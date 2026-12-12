@@ -32,6 +32,8 @@ class Project {
     required this.estimatedEndDate,
     this.managerId = '',
     required this.supervisorId,
+    this.managerIds = const [],
+    this.supervisorIds = const [],
     required this.clientIds,
     required this.status,
     this.budgetAmount,
@@ -46,6 +48,7 @@ class Project {
     this.isDeleted = false,
     this.deletedAt,
     this.deletedBy,
+    this.executionBusinessDays,
   });
 
   final String id,
@@ -59,6 +62,20 @@ class Project {
       createdBy;
   final DateTime startDate, estimatedEndDate;
   final List<String> clientIds;
+
+  /// Una obra puede tener varios gestores y supervisores. `managerId` y
+  /// `supervisorId` se conservan como el principal (el primero) para obras
+  /// antiguas y para las consultas que ya existían.
+  final List<String> managerIds, supervisorIds;
+
+  /// Todos los gestores de la obra (incluye el principal de obras antiguas).
+  List<String> get managers =>
+      {if (managerId.isNotEmpty) managerId, ...managerIds}.toList();
+  List<String> get supervisors =>
+      {if (supervisorId.isNotEmpty) supervisorId, ...supervisorIds}.toList();
+  bool isManagedBy(String uid) => uid.isNotEmpty && managers.contains(uid);
+  bool isSupervisedBy(String uid) =>
+      uid.isNotEmpty && supervisors.contains(uid);
   final ProjectStatus status;
   /// Legacy only. New financial data lives in project_financials.
   final num? budgetAmount;
@@ -71,6 +88,11 @@ class Project {
   final bool isDeleted;
   final Timestamp? deletedAt;
   final String? deletedBy;
+
+  /// Plazo de la obra en días hábiles (lunes a viernes sin festivos). La
+  /// fecha estimada de entrega se calcula con él desde el inicio. Null en
+  /// obras creadas antes de registrarlo.
+  final int? executionBusinessDays;
 
   factory Project.fromFirestore(DocumentSnapshot<Map<String, dynamic>> doc) {
     final data = doc.data()!;
@@ -87,6 +109,9 @@ class Project {
       estimatedEndDate: date('estimatedEndDate'),
       managerId: data['managerId'] as String? ?? '',
       supervisorId: data['supervisorId'] as String? ?? '',
+      managerIds: List<String>.from(data['managerIds'] as List? ?? const []),
+      supervisorIds:
+          List<String>.from(data['supervisorIds'] as List? ?? const []),
       clientIds: List<String>.from(data['clientIds'] as List? ?? const []),
       status: ProjectStatusX.fromValue(data['status']),
       budgetAmount: data['budgetAmount'] as num?,
@@ -102,6 +127,7 @@ class Project {
       isDeleted: data['isDeleted'] as bool? ?? false,
       deletedAt: data['deletedAt'] as Timestamp?,
       deletedBy: data['deletedBy'] as String?,
+      executionBusinessDays: (data['executionBusinessDays'] as num?)?.toInt(),
     );
   }
 
@@ -115,6 +141,8 @@ class Project {
         'estimatedEndDate': Timestamp.fromDate(estimatedEndDate),
         'managerId': managerId,
         'supervisorId': supervisorId,
+        'managerIds': managers,
+        'supervisorIds': supervisors,
         'clientIds': clientIds,
         'status': status.value,
         if (budgetAmount != null) 'budgetAmount': budgetAmount,
@@ -123,5 +151,7 @@ class Project {
         'completedTasks': completedTasks,
         'progressPercentage': progressPercentage,
         'createdBy': createdBy,
+        if (executionBusinessDays != null)
+          'executionBusinessDays': executionBusinessDays,
       };
 }

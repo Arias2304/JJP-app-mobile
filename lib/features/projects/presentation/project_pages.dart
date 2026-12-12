@@ -33,6 +33,8 @@ import 'project_financials_page.dart';
 import '../../quotes/data/project_quote_repository.dart';
 import '../../quotes/domain/project_quote.dart';
 import '../../quotes/presentation/project_quote_pages.dart';
+import 'project_form_widgets.dart';
+import 'task_admin_options.dart';
 import 'task_objectives_widgets.dart';
 
 class ProjectsPage extends ConsumerStatefulWidget {
@@ -161,11 +163,13 @@ class _ProjectCard extends ConsumerWidget {
     final canSeeAdministrativeProgress =
         ref.watch(currentUserProvider)?.role == UserRole.admin ||
             ref.watch(currentUserProvider)?.role == UserRole.manager;
-    final supervisor = ref
-        .watch(activeUsersProvider(UserRole.supervisor))
-        .valueOrNull
-        ?.where((u) => u.uid == project.supervisorId)
-        .firstOrNull;
+    final supervisors = ref
+            .watch(activeUsersProvider(UserRole.supervisor))
+            .valueOrNull
+            ?.where((u) => project.isSupervisedBy(u.uid))
+            .map((u) => u.fullName)
+            .toList() ??
+        const <String>[];
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: InkWell(
@@ -219,9 +223,14 @@ class _ProjectCard extends ConsumerWidget {
                                     : 'Seguimiento operativo',
                                 style: const TextStyle(
                                     fontSize: 11, color: AppColors.muted)),
-                            Text('${supervisor?.fullName ?? 'Supervisor'}  ›',
-                                style: const TextStyle(
-                                    fontSize: 11, color: AppColors.muted))
+                            const SizedBox(width: 8),
+                            Flexible(
+                                child: Text(
+                                    '${supervisors.isEmpty ? 'Supervisor' : supervisors.join(', ')}  ›',
+                                    textAlign: TextAlign.end,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontSize: 11, color: AppColors.muted)))
                           ]),
                     ])),
           ]),
@@ -271,10 +280,15 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
   final _activityDescription = TextEditingController();
   final _taskTitle = TextEditingController();
   final _taskDescription = TextEditingController();
-  DateTime _start = DateTime.now(),
-      _end = DateTime.now().add(const Duration(days: 90)),
+  final _businessDays = TextEditingController();
+  DateTime _start = DateUtils.dateOnly(DateTime.now()),
       _due = DateTime.now().add(const Duration(days: 7));
-  String? _manager;
+  final _managers = <String>{};
+  final _supervisors = <String>{};
+  bool _managersError = false;
+
+  /// Fin calculado: inicio + días hábiles (lunes a viernes sin festivos).
+  DateTime? get _end => BusinessDaysField.endDate(_start, _businessDays.text);
   TaskPriority _priority = TaskPriority.medium;
   _StructureMode _mode = _StructureMode.manual;
   ProjectQuote? _quote;
@@ -293,7 +307,8 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
       _activityTitle,
       _activityDescription,
       _taskTitle,
-      _taskDescription
+      _taskDescription,
+      _businessDays
     ]) {
       c.dispose();
     }
@@ -302,9 +317,12 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
 
   @override
   Widget build(BuildContext context) {
-    // Al crear la obra solo se elige el gestor. Supervisor, clientes y
-    // trabajadores se asignan después desde "Gestionar equipo".
+    // Al crear la obra se eligen gestores (al menos uno) y supervisores.
+    // Clientes y trabajadores se asignan después desde "Gestionar equipo".
     final managers = ref.watch(activeUsersProvider(UserRole.manager));
+    final supervisors =
+        ref.watch(activeUsersProvider(UserRole.supervisor)).valueOrNull ??
+            const <UserProfile>[];
     final action = ref.watch(projectActionProvider);
     final busy = action.isLoading || _importing;
     return Scaffold(
@@ -323,31 +341,33 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
                   _field(_name, 'NOMBRE DE LA OBRA'),
                   _field(_complex, 'CONJUNTO'),
                   _field(_address, 'DIRECCIÓN'),
-                  _field(_city, 'CIUDAD'),
+                  CityField(controller: _city),
                   _DateRow(
                       label: 'Inicio *',
                       value: _start,
                       onChanged: (d) => setState(() => _start = d)),
-                  _DateRow(
-                      label: 'Finalización estimada *',
-                      value: _end,
-                      onChanged: (d) => setState(() => _end = d)),
-                  _BusinessDaysInfo(start: _start, end: _end),
-                  const _FormHeading('Gestor'),
-                  DropdownButtonFormField<String>(
-                      initialValue: _manager,
-                      decoration: const InputDecoration(labelText: 'GESTOR *'),
-                      items: (managers.valueOrNull ?? [])
-                          .map((u) => DropdownMenuItem(
-                              value: u.uid, child: Text(u.fullName)))
-                          .toList(),
-                      onChanged: (v) => setState(() => _manager = v),
-                      validator: (v) =>
-                          v == null ? 'Selecciona un gestor' : null),
+                  BusinessDaysField(
+                      controller: _businessDays,
+                      start: _start,
+                      onChanged: () => setState(() {})),
+                  const _FormHeading('Equipo responsable'),
+                  PeopleChips(
+                      title: 'Gestores *',
+                      users: managers.valueOrNull ?? const [],
+                      selected: _managers,
+                      errorText: _managersError
+                          ? 'Selecciona al menos un gestor.'
+                          : null,
+                      onChanged: () => setState(() => _managersError = false)),
+                  PeopleChips(
+                      title: 'Supervisores',
+                      users: supervisors,
+                      selected: _supervisors,
+                      onChanged: () => setState(() {})),
                   const Padding(
                       padding: EdgeInsets.only(top: 8),
                       child: Text(
-                          'El supervisor, los clientes y los trabajadores se asignan después desde "Gestionar equipo".',
+                          'Puedes elegir varios gestores y supervisores. Los clientes y los trabajadores se asignan después desde "Gestionar equipo".',
                           style:
                               TextStyle(color: AppColors.muted, fontSize: 12))),
                   const _FormHeading('Estructura de la obra'),
@@ -404,7 +424,8 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
                           style:
                               TextStyle(color: AppColors.muted, fontSize: 12))),
                   ],
-                  if (action.hasError) _ErrorText('${action.error}'),
+                  if (action.hasError)
+                    _ErrorText(AppErrorMapper.message(action.error!)),
                   const SizedBox(height: 10),
                   FilledButton(
                       onPressed: busy ? null : _save,
@@ -425,19 +446,19 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
         if (_complex.text.trim().isEmpty && quote.projectName.isNotEmpty)
           _complex.text = quote.projectName;
         final days = quote.executionBusinessDays;
-        if (days != null && days > 0)
-          _end = ColombianBusinessDays.addBusinessDays(_start, days);
+        if (days != null && days > 0) _businessDays.text = '$days';
       });
 
   Future<void> _save() async {
-    final formValid = _form.currentState!.validate();
+    setState(() => _managersError = _managers.isEmpty);
+    final formValid = _form.currentState!.validate() && _managers.isNotEmpty;
     if (_mode == _StructureMode.quote) {
       final quote = _quote;
       final quoteError = quote == null
           ? 'Selecciona el Excel de la cotización.'
           : quote.includedItemCount == 0
               ? 'Selecciona al menos un ítem de la cotización.'
-              : null;
+              : quote.validateWeights();
       setState(() => _quoteError = quoteError);
       if (!formValid || quoteError != null) return;
       await _saveWithQuote(quote!);
@@ -451,8 +472,10 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
         address: _address.text,
         city: _city.text,
         startDate: _start,
-        estimatedEndDate: _end,
-        managerId: _manager ?? '',
+        estimatedEndDate: _end!,
+        executionBusinessDays: int.tryParse(_businessDays.text.trim()),
+        managerIds: _managers.toList(),
+        supervisorIds: _supervisors.toList(),
         // New projects do not write projects.budgetAmount. Financial values
         // are configured separately in project_financials.
         initialObjective: ProjectObjectiveDraft(
@@ -469,7 +492,10 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
               dueDate: _due)
         ]);
     final id = await ref.read(projectActionProvider.notifier).create(draft);
-    if (mounted && id != null) context.go('/projects/$id');
+    if (!mounted || id == null) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Obra creada.')));
+    context.pushReplacement('/projects/$id');
   }
 
   ProjectDraft _baseDraft() => ProjectDraft(
@@ -479,8 +505,10 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
       address: _address.text,
       city: _city.text,
       startDate: _start,
-      estimatedEndDate: _end,
-      managerId: _manager ?? '',
+      estimatedEndDate: _end!,
+      executionBusinessDays: int.tryParse(_businessDays.text.trim()),
+      managerIds: _managers.toList(),
+      supervisorIds: _supervisors.toList(),
       initialTasks: const [],
       structureFromQuote: true);
 
@@ -512,7 +540,7 @@ class _ProjectFormPageState extends ConsumerState<ProjectFormPage> {
         content: Text(importError == null
             ? 'Obra creada con ${quote.includedItemCount} actividades de la cotización.'
             : 'La obra se creó, pero la cotización no se importó: $importError Puedes cargarla desde el detalle de la obra.')));
-    context.go('/projects/$id');
+    context.pushReplacement('/projects/$id');
   }
 }
 
@@ -730,20 +758,25 @@ class _ProjectDetailBody extends ConsumerWidget {
           child: Column(children: [
         _InfoRow('Inicio', _date(project.startDate)),
         _InfoRow('Entrega estimada', _date(project.estimatedEndDate)),
+        if (project.executionBusinessDays != null)
+          _InfoRow('Plazo', '${project.executionBusinessDays} días hábiles'),
         // budgetAmount is legacy and intentionally not displayed: its meaning
         // cannot be classified as internal or commercial safely.
         _InfoRow(
-            'Supervisor',
-            project.supervisorId.isEmpty
+            project.supervisors.length > 1 ? 'Supervisores' : 'Supervisor',
+            project.supervisors.isEmpty
                 ? 'Pendiente de asignación'
-                : profiles[project.supervisorId]?.fullName ??
-                    project.supervisorId),
+                : project.supervisors
+                    .map((id) => profiles[id]?.fullName ?? id)
+                    .join(', ')),
         if (user?.role == UserRole.admin)
           _InfoRow(
-              'Gestor',
-              project.managerId.isEmpty
+              project.managers.length > 1 ? 'Gestores' : 'Gestor',
+              project.managers.isEmpty
                   ? 'Gestor pendiente de asignación'
-                  : profiles[project.managerId]?.fullName ?? project.managerId)
+                  : project.managers
+                      .map((id) => profiles[id]?.fullName ?? id)
+                      .join(', '))
       ])),
       if (!clientReadOnly) const _FormHeading('Equipo'),
       if (!clientReadOnly)
@@ -910,11 +943,12 @@ class _ProjectEditPageState extends ConsumerState<ProjectEditPage> {
   late final TextEditingController _complex = TextEditingController();
   late final TextEditingController _address = TextEditingController();
   late final TextEditingController _city = TextEditingController();
+  final _businessDays = TextEditingController();
   bool _loaded = false;
-  DateTime? _start, _end;
+  DateTime? _start;
   @override
   void dispose() {
-    for (final c in [_number, _name, _complex, _address, _city]) {
+    for (final c in [_number, _name, _complex, _address, _city, _businessDays]) {
       c.dispose();
     }
     super.dispose();
@@ -936,8 +970,10 @@ class _ProjectEditPageState extends ConsumerState<ProjectEditPage> {
       _complex.text = project.complexName;
       _address.text = project.address;
       _city.text = project.city;
-      _start = project.startDate;
-      _end = project.estimatedEndDate;
+      _start = DateUtils.dateOnly(project.startDate);
+      // Obras antiguas sin plazo registrado: se deduce de sus fechas.
+      _businessDays.text =
+          '${project.executionBusinessDays ?? ColombianBusinessDays.count(project.startDate, project.estimatedEndDate)}';
     }
     final action = ref.watch(projectActionProvider);
     return Scaffold(
@@ -952,16 +988,15 @@ class _ProjectEditPageState extends ConsumerState<ProjectEditPage> {
               _field(_name, 'NOMBRE DE LA OBRA'),
               _field(_complex, 'CONJUNTO'),
               _field(_address, 'DIRECCIÓN'),
-              _field(_city, 'CIUDAD'),
+              CityField(controller: _city),
               _DateRow(
                   label: 'Inicio *',
                   value: _start!,
                   onChanged: (d) => setState(() => _start = d)),
-              _DateRow(
-                  label: 'Finalización estimada *',
-                  value: _end!,
-                  onChanged: (d) => setState(() => _end = d)),
-              _BusinessDaysInfo(start: _start!, end: _end!),
+              BusinessDaysField(
+                  controller: _businessDays,
+                  start: _start!,
+                  onChanged: () => setState(() {})),
               const SizedBox(height: 12),
               DropdownButtonFormField<ProjectStatus>(
                   initialValue: _status ?? project.status,
@@ -971,7 +1006,8 @@ class _ProjectEditPageState extends ConsumerState<ProjectEditPage> {
                           DropdownMenuItem(value: s, child: Text(s.label)))
                       .toList(),
                   onChanged: (s) => setState(() => _status = s)),
-              if (action.hasError) _ErrorText('${action.error}'),
+              if (action.hasError)
+                _ErrorText(AppErrorMapper.message(action.error!)),
               const SizedBox(height: 12),
               FilledButton(
                   onPressed: action.isLoading ? null : () => _save(project),
@@ -998,7 +1034,9 @@ class _ProjectEditPageState extends ConsumerState<ProjectEditPage> {
       'address': _address.text.trim(),
       'city': _city.text.trim(),
       'startDate': Timestamp.fromDate(_start!),
-      'estimatedEndDate': Timestamp.fromDate(_end!),
+      'estimatedEndDate': Timestamp.fromDate(
+          BusinessDaysField.endDate(_start!, _businessDays.text)!),
+      'executionBusinessDays': int.parse(_businessDays.text.trim()),
       'status': status.value
     };
     final ok =
@@ -1389,11 +1427,13 @@ class _TaskFormPageState extends ConsumerState<TaskFormPage> {
   DateTime? _scheduledStart;
   DateTime? _scheduledEnd;
   TaskPriority _priority = TaskPriority.medium;
+  final _adminOptions = TaskAdminOptionsValue();
   @override
   void dispose() {
     _title.dispose();
     _description.dispose();
     _weight.dispose();
+    _adminOptions.dispose();
     super.dispose();
   }
 
@@ -1448,6 +1488,9 @@ class _TaskFormPageState extends ConsumerState<TaskFormPage> {
                   users: selectable,
                   selected: _assigned,
                   onChanged: () => setState(() {})),
+              if (user.role == UserRole.admin)
+                TaskAdminOptions(
+                    value: _adminOptions, onChanged: () => setState(() {})),
               if (action.hasError) _ErrorText('${action.error}'),
               const SizedBox(height: 10),
               FilledButton(
@@ -1455,6 +1498,7 @@ class _TaskFormPageState extends ConsumerState<TaskFormPage> {
                       ? null
                       : () async {
                           if (!_form.currentState!.validate()) return;
+                          final isAdmin = user.role == UserRole.admin;
                           final ok = await ref
                               .read(projectActionProvider.notifier)
                               .createTask(
@@ -1469,9 +1513,20 @@ class _TaskFormPageState extends ConsumerState<TaskFormPage> {
                                       scheduledEnd: _scheduledEnd,
                                       weight: _numberOrNull(_weight.text),
                                       objectiveId: widget.objectiveId,
-                                      activityId: widget.activityId),
+                                      activityId: widget.activityId,
+                                      hiddenFromManagers: isAdmin &&
+                                          !_adminOptions.visibleToManagers,
+                                      hiddenFromSupervisors: isAdmin &&
+                                          !_adminOptions.visibleToSupervisors,
+                                      workerPayAmount: isAdmin
+                                          ? _adminOptions.payAmount
+                                          : null),
                                   selectable.map((u) => u.uid).toList());
                           if (!context.mounted || !ok) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                  content: Text(
+                                      'Tarea "${_title.text.trim()}" creada.')));
                           context.pop();
                         },
                   child: const Text('Crear tarea'))
@@ -1962,41 +2017,6 @@ class _RequiredFieldsNote extends StatelessWidget {
   Widget build(BuildContext context) => const Text(
       'Los campos marcados con * son obligatorios.',
       style: TextStyle(color: AppColors.muted, fontSize: 12));
-}
-
-/// Duración de la obra en días hábiles de Colombia (lunes a viernes, sin
-/// festivos), contando la fecha de inicio y la de finalización.
-class _BusinessDaysInfo extends StatelessWidget {
-  const _BusinessDaysInfo({required this.start, required this.end});
-  final DateTime start, end;
-  @override
-  Widget build(BuildContext context) {
-    final invalid = DateUtils.dateOnly(end).isBefore(DateUtils.dateOnly(start));
-    final days = ColombianBusinessDays.count(start, end);
-    return Padding(
-        padding: const EdgeInsets.only(top: 10),
-        child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-                color: invalid ? const Color(0xFFFDECEC) : AppColors.soft,
-                borderRadius: BorderRadius.circular(10)),
-            child: Row(children: [
-              Icon(invalid ? Icons.error_outline : Icons.event_available,
-                  size: 18,
-                  color: invalid ? AppColors.danger : AppColors.primary),
-              const SizedBox(width: 8),
-              Expanded(
-                  child: Text(
-                      invalid
-                          ? 'La finalización no puede ser anterior al inicio.'
-                          : 'Duración: $days ${days == 1 ? 'día hábil' : 'días hábiles'} (lunes a viernes, sin festivos)',
-                      style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: invalid ? AppColors.danger : null))),
-            ])));
-  }
 }
 
 class _FormHeading extends StatelessWidget {

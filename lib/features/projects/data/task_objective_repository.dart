@@ -48,7 +48,7 @@ class FirestoreTaskObjectiveRepository implements TaskObjectiveRepository {
 
   bool _canManage(UserProfile actor, Project project) =>
       actor.role == UserRole.admin ||
-      (actor.role == UserRole.supervisor && project.supervisorId == actor.uid);
+      (actor.role == UserRole.supervisor && project.isSupervisedBy(actor.uid));
 
   @override
   Stream<List<TaskObjective>> watchByTask(String taskId, String projectId) =>

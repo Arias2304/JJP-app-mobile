@@ -41,7 +41,7 @@ class FirestoreProjectFinancialsRepository
     required UserProfile actor,
   }) async {
     final canManage = actor.role == UserRole.admin ||
-        (actor.role == UserRole.manager && project.managerId == actor.uid);
+        (actor.role == UserRole.manager && project.isManagedBy(actor.uid));
     if (!canManage) {
       throw StateError('No tienes permiso para administrar esta información.');
     }

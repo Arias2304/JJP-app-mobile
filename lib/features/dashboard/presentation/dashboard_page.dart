@@ -8,7 +8,6 @@ import '../../../shared/widgets/app_error_state.dart';
 import '../../../shared/widgets/app_navigation_drawer.dart';
 import '../../auth/presentation/auth_providers.dart';
 import '../../calendar/domain/calendar_item.dart';
-import '../../calendar/presentation/calendar_providers.dart';
 import '../../projects/domain/project.dart';
 import '../../users/domain/user_profile.dart';
 import '../domain/dashboard_summary.dart';
@@ -152,10 +151,9 @@ class _DashboardContent extends ConsumerWidget {
 
   void _openCalendar(
       BuildContext context, WidgetRef ref, CalendarDeadlineFilter deadline) {
-    ref.read(calendarViewModeProvider.notifier).state = CalendarViewMode.list;
-    ref.read(calendarFiltersProvider.notifier).state =
-        CalendarFilters(deadline: deadline);
-    context.push('/calendar');
+    // El filtro viaja en la ruta: los proveedores del calendario son
+    // autoDispose y un valor fijado antes de abrir la pantalla se perdía.
+    context.push('/calendar?deadline=${deadline.name}');
   }
 }
 

@@ -60,7 +60,7 @@ class _ProjectFinancialsPageState extends ConsumerState<ProjectFinancialsPage> {
                   icon: Icons.find_in_page_outlined));
         }
         final allowed = user.role == UserRole.admin ||
-            (user.role == UserRole.manager && item.managerId == user.uid);
+            (user.role == UserRole.manager && item.isManagedBy(user.uid));
         if (!allowed) {
           return const Scaffold(
               body: Center(child: Text('No tienes permiso para esta información.')));

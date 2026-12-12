@@ -71,8 +71,11 @@ class FirestoreDashboardRepository implements DashboardRepository {
                 .orderBy('dueDate')
                 .limit(200)
                 .snapshots()
-                .map((snapshot) =>
-                    snapshot.docs.map(ProjectTask.fromFirestore).toList()),
+                .map((snapshot) => snapshot.docs
+                    .map(ProjectTask.fromFirestore)
+                    // Tareas que el Admin ocultó a este rol.
+                    .where((task) => task.visibleTo(actor.role?.value))
+                    .toList()),
         ]);
       case UserRole.client:
       case null:

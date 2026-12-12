@@ -299,3 +299,116 @@ describe("project_quotes: cotización importada", () => {
     await assertSucceeds(batch.commit());
   });
 });
+
+describe("varios gestores y supervisores por obra", () => {
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled((c) => updateDoc(doc(c.firestore(), "projects", PROJECT), {
+      managerIds: ["manager", "manager2"], supervisorIds: ["supervisor", "otherSupervisor"],
+    }));
+    await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), "users", "manager2"),
+      {uid: "manager2", fullName: "m2", email: "m2@test.com", role: "manager", isActive: true}));
+  });
+  test("un segundo supervisor lee la obra y crea tareas", async () => {
+    await assertSucceeds(getDoc(doc(db("otherSupervisor"), "projects", PROJECT)));
+    await assertSucceeds(setDoc(doc(db("otherSupervisor"), "tasks", "t1"), newTask("otherSupervisor")));
+  });
+  test("un segundo gestor lee la obra y sus finanzas", async () => {
+    await assertSucceeds(getDoc(doc(db("manager2"), "projects", PROJECT)));
+  });
+  test("consultas array-contains por gestor y supervisor", async () => {
+    await assertSucceeds(getDocs(query(collection(db("manager2"), "projects"),
+      where("managerIds", "array-contains", "manager2"))));
+    await assertSucceeds(getDocs(query(collection(db("otherSupervisor"), "projects"),
+      where("supervisorIds", "array-contains", "otherSupervisor"))));
+  });
+  test("Admin crea una obra con varias personas", async () => {
+    await assertSucceeds(setDoc(doc(db("admin"), "projects", "p5"), {
+      name: "Obra", managerId: "manager", supervisorId: "supervisor",
+      managerIds: ["manager", "manager2"], supervisorIds: ["supervisor"],
+      clientIds: [], createdBy: "admin", totalTasks: 0,
+    }));
+  });
+});
+
+describe("visibilidad de tareas por rol", () => {
+  async function hiddenTask(fields) {
+    await env.withSecurityRulesDisabled((c) =>
+      setDoc(doc(c.firestore(), "tasks", "th"), {...newTask("admin"), ...fields}));
+  }
+  test("una tarea oculta para supervisores no se abre como supervisor", async () => {
+    await hiddenTask({hiddenFromSupervisors: true});
+    await assertFails(getDoc(doc(db("supervisor"), "tasks", "th")));
+    await assertSucceeds(getDoc(doc(db("manager"), "tasks", "th")));
+  });
+  test("solo Admin cambia la visibilidad", async () => {
+    await hiddenTask({});
+    await assertFails(updateDoc(doc(db("manager"), "tasks", "th"), {hiddenFromSupervisors: true}));
+    await assertSucceeds(updateDoc(doc(db("admin"), "tasks", "th"), {hiddenFromSupervisors: true}));
+  });
+  test("Gestor no crea tareas ocultas; Admin sí", async () => {
+    await assertFails(setDoc(doc(db("manager"), "tasks", "n1"), {...newTask("manager"), hiddenFromSupervisors: true}));
+    await assertSucceeds(setDoc(doc(db("admin"), "tasks", "n2"), {...newTask("admin"), hiddenFromSupervisors: true}));
+  });
+  test("el avance de una tarea oculta a supervisores entra pendiente del gestor", async () => {
+    await hiddenTask({hiddenFromSupervisors: true});
+    const report = (status) => ({
+      projectId: PROJECT, taskId: "th", objectiveId: "o1", createdBy: "worker",
+      description: "Avance", workDate: Timestamp.fromDate(new Date(Date.now() - 60000)),
+      status, photos: [{url: "u"}], photoCount: 1, createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(), approvalHistory: {}, rejectedByRole: null,
+      rejectedBy: null, rejectedAt: null, rejectionComment: null, returnToRole: null,
+      appliedObjectiveProgress: null,
+    });
+    await assertFails(setDoc(doc(db("worker"), "task_progress_reports", "r1"), report("pending_supervisor")));
+    await assertSucceeds(setDoc(doc(db("worker"), "task_progress_reports", "r2"), report("pending_manager")));
+  });
+});
+
+describe("task_payments: pago al trabajador solo Admin", () => {
+  const payment = (by) => ({
+    projectId: PROJECT, taskId: "tp", activityId: "a1", workerPayAmount: 150000,
+    updatedBy: by, updatedAt: serverTimestamp(),
+  });
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), "tasks", "tp"), newTask("admin")));
+  });
+  test("Admin lo registra y lo lee", async () => {
+    await assertSucceeds(setDoc(doc(db("admin"), "task_payments", "tp"), payment("admin")));
+    await assertSucceeds(getDoc(doc(db("admin"), "task_payments", "tp")));
+  });
+  test("Gestor y Supervisor no lo leen ni lo escriben", async () => {
+    await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), "task_payments", "tp"), payment("admin")));
+    await assertFails(getDoc(doc(db("manager"), "task_payments", "tp")));
+    await assertFails(getDoc(doc(db("supervisor"), "task_payments", "tp")));
+    await assertFails(setDoc(doc(db("manager"), "task_payments", "tp"), payment("manager")));
+  });
+});
+
+describe("aprobación del supervisor según visibilidad", () => {
+  async function seedReport(taskFields) {
+    await env.withSecurityRulesDisabled(async (c) => {
+      await setDoc(doc(c.firestore(), "tasks", "tr"), {...newTask("admin"), ...taskFields});
+      await setDoc(doc(c.firestore(), "task_progress_reports", "rr"), {
+        projectId: PROJECT, taskId: "tr", objectiveId: "o1", createdBy: "worker",
+        description: "Avance", workDate: Timestamp.now(), status: "pending_supervisor",
+        photos: [{url: "u"}], photoCount: 1, createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
+        approvalHistory: {}, rejectedByRole: null, rejectedBy: null, rejectedAt: null,
+        rejectionComment: null, returnToRole: null, appliedObjectiveProgress: null,
+      });
+    });
+  }
+  const approve = (status) => updateDoc(doc(db("supervisor"), "task_progress_reports", "rr"), {
+    status, updatedAt: serverTimestamp(), appliedObjectiveProgress: null,
+    "approvalHistory.supervisor": {role: "supervisor", userId: "supervisor", action: "approved",
+      comment: null, createdAt: serverTimestamp()},
+  });
+  test("tarea visible: pasa al gestor", async () => {
+    await seedReport({});
+    await assertSucceeds(approve("pending_manager"));
+  });
+  test("tarea oculta a gestores: pasa directo al Admin", async () => {
+    await seedReport({hiddenFromManagers: true});
+    await assertFails(approve("pending_manager"));
+    await assertSucceeds(approve("pending_admin"));
+  });
+});

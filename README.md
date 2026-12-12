@@ -886,3 +886,55 @@ Validación manual:
    nuevo usuario.
 5. Nueva obra → Cotización → elegir el Excel → Crear obra: la obra queda con
    los objetivos/actividades del Excel y el presupuesto del cliente.
+
+## Correcciones de QA (12 de diciembre de 2026)
+
+- **Varios gestores y supervisores por obra.** `projects` guarda
+  `managerIds` y `supervisorIds`; `managerId`/`supervisorId` quedan como el
+  principal (el primero) para obras antiguas. Reglas, repositorios,
+  notificaciones y comentarios aceptan a cualquiera de la lista. "Nueva obra"
+  y "Gestionar equipo" permiten elegir varios (al menos un gestor).
+- **Días hábiles.** Al crear o editar la obra se escribe el inicio y la
+  cantidad de días hábiles (lunes a viernes sin festivos de Colombia); la
+  fecha de entrega se calcula y se guarda `executionBusinessDays`.
+- **Ciudad** con lista (Bogotá D.C. por defecto) y "Otra ciudad" para
+  escribirla (solo letras).
+- **Visibilidad de tareas por rol (solo Admin).** En crear/editar tarea:
+  "Visible para gestores" y "Visible para supervisores" (por defecto, sí).
+  Campos `hiddenFromManagers`/`hiddenFromSupervisors`. Las reglas niegan
+  abrir una tarea oculta (`get`) y las listas la filtran en la app (Firestore
+  no puede consultar "no oculta" sin perder las tareas antiguas). El avance
+  de una tarea oculta salta la etapa de ese rol.
+- **Pago al trabajador por tarea (solo Admin)** en `task_payments/{taskId}`.
+  La tarjeta Cotización tiene la vista "Interna (Admin)": por ítem, cobrado
+  al cliente, pagado en las tareas de su actividad y ganancia.
+- **Editor del Excel:** cada capítulo e ítem se edita completo (nombre,
+  cantidad, unidad, valor unitario, observación y peso %). Los campos
+  numéricos no dejan escribir letras; un peso vacío se reparte por valor.
+- **Avances del trabajador:** se leía `tasks` y `projects`, que las reglas
+  le niegan; ahora usa su `worker_task_views`, y la Cloud Function
+  `notifyProgressReviewers` avisa a los revisores. Si la bitácora falla
+  después de guardar, ya no se borran las fotos.
+- **Navegación:** el botón atrás del sistema vuelve al inicio desde las
+  secciones del menú; desde el inicio sale de la app. Margen inferior global
+  para la barra de navegación de Android (edge-to-edge).
+- **Tarea operativa/obra/tarea creada:** muestran un aviso y vuelven a la
+  lista; un fallo de la bitácora ya no se muestra como error.
+- **Tareas vencidas** abre la lista con rango de pendientes (incluye fechas
+  pasadas); Admin ya no cuenta tareas de obras eliminadas.
+
+Despliegue (lo ejecuta el usuario):
+
+```bash
+firebase deploy --only firestore:rules,functions
+```
+
+Validación manual:
+
+1. Nueva obra con dos gestores y dos supervisores, 20 días hábiles: la
+   entrega se calcula; cada gestor/supervisor ve la obra.
+2. Admin oculta una tarea a supervisores: el supervisor no la ve; un avance
+   del trabajador llega al gestor.
+3. Admin registra un pago en una tarea → Cotización → Interna (Admin).
+4. Desde una sección del menú, atrás → inicio; atrás de nuevo → sale.
+5. En un teléfono con botones en pantalla, "Crear obra" queda visible.

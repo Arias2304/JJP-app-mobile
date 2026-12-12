@@ -82,6 +82,10 @@ async function syncWorkerTaskViews(taskId: string, data?: Record<string, unknown
       dueDate: data.dueDate ?? null, scheduledStart: data.scheduledStart ?? null,
       scheduledEnd: data.scheduledEnd ?? null, objectiveId: data.objectiveId ?? null,
       activityId: data.activityId ?? null, createdBy: "", updatedAt: FieldValue.serverTimestamp(),
+      // Visibilidad por rol que decide el Admin: define la primera etapa de
+      // aprobación del avance que registra el trabajador.
+      hiddenFromManagers: data.hiddenFromManagers === true,
+      hiddenFromSupervisors: data.hiddenFromSupervisors === true,
     });
   }
   await batch.commit();
@@ -91,6 +95,54 @@ export const syncWorkerTaskViewsOnWrite = onDocumentWritten(
   {document: "tasks/{taskId}", region},
   async (event) => syncWorkerTaskViews(event.params.taskId, event.data?.after.exists
     ? event.data.after.data() : undefined),
+);
+
+/** Responsables de un rol en la obra: principal (campo antiguo) + lista. */
+function projectPeople(project: Record<string, unknown> | undefined, single: string, many: string): string[] {
+  const first = typeof project?.[single] === "string" ? project[single] as string : "";
+  const list = Array.isArray(project?.[many]) ? (project![many] as unknown[]) : [];
+  return [...new Set([first, ...list].filter((id): id is string => typeof id === "string" && id.length > 0))];
+}
+
+/**
+ * Avisa a los revisores de un avance nuevo. El trabajador no puede leer la
+ * obra para saber quiénes son (puede haber varios supervisores), así que lo
+ * hace el servidor según la etapa con la que nació el reporte.
+ */
+export const notifyProgressReviewers = onDocumentCreated(
+  {document: "task_progress_reports/{reportId}", region},
+  async (event) => {
+    const report = event.data?.data();
+    if (!report || typeof report.projectId !== "string") return;
+    const db = getFirestore();
+    const [project, task] = await Promise.all([
+      db.collection("projects").doc(report.projectId).get(),
+      typeof report.taskId === "string" ? db.collection("tasks").doc(report.taskId).get() : Promise.resolve(null),
+    ]);
+    if (!project.exists || project.data()?.isDeleted === true) return;
+    const data = project.data();
+    const status = report.status;
+    const recipients = status === "pending_supervisor" ? projectPeople(data, "supervisorId", "supervisorIds")
+      : status === "pending_manager" ? projectPeople(data, "managerId", "managerIds")
+        : status === "pending_admin" ? projectPeople(data, "createdBy", "__none__") : [];
+    const type = status === "pending_supervisor" ? "progressPendingSupervisor"
+      : status === "pending_manager" ? "progressPendingManager" : "progressPendingAdmin";
+    const taskTitle = stringValue(task?.data()?.title, 160) ?? "una tarea";
+    const batch = db.batch();
+    for (const userId of recipients) {
+      batch.set(db.collection("notifications").doc(`progress_${event.params.reportId}_${userId}`), {
+        userId, type,
+        title: "Avance pendiente de revisión",
+        message: `Se registró un avance en ${taskTitle}.`,
+        entityType: "taskProgressReport", entityId: event.params.reportId,
+        projectId: report.projectId,
+        isRead: false, readAt: null, createdAt: FieldValue.serverTimestamp(),
+        createdBySystem: true,
+        metadata: {taskId: typeof report.taskId === "string" ? report.taskId : null},
+      });
+    }
+    if (recipients.length > 0) await batch.commit();
+  },
 );
 
 /**

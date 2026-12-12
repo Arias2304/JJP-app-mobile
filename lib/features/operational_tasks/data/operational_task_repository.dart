@@ -215,11 +215,13 @@ class FirestoreOperationalTaskRepository implements OperationalTaskRepository {
     batch.set(ref.collection('history').doc(),
         _history(actor, OperationalTaskHistoryAction.created));
     await batch.commit();
-    await _recordProjectEvent(
+    // La tarea ya quedó creada: si la bitácora falla no se debe mostrar un
+    // error (el usuario la volvería a crear y quedaría duplicada).
+    await _notifySafely(_recordProjectEvent(
       projectId: draft.projectId, type: ProjectTimelineEventType.operationalTaskCreated,
       title: 'Tarea operativa creada', description: '${actor.fullName} asignó la tarea operativa ${draft.title.trim()}.',
       taskId: ref.id, taskTitle: draft.title.trim(), actor: actor,
-    );
+    ));
     await _notifySafely(_notifications.notifyOperationalTask(
       recipientId: assignee.uid,
       taskId: ref.id,

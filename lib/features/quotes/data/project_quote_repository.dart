@@ -11,7 +11,6 @@ import '../../projects/domain/project_objective.dart';
 import '../../projects/domain/task_objective.dart' show TaskObjectiveStatus;
 import '../../users/domain/user_profile.dart';
 import '../domain/project_quote.dart';
-import '../domain/quote_weights.dart';
 
 abstract interface class ProjectQuoteRepository {
   Stream<ProjectQuote?> watchQuote(String projectId);
@@ -63,6 +62,11 @@ class FirestoreProjectQuoteRepository implements ProjectQuoteRepository {
     if (chapters.any((c) => c.title.trim().isEmpty) ||
         chapters.any((c) => c.includedItems.any((i) => i.description.trim().isEmpty)))
       throw ArgumentError('Los capítulos e ítems deben tener nombre.');
+    if (chapters.any((c) => c.includedItems
+        .any((i) => i.quantity < 0 || i.unitPrice < 0)))
+      throw ArgumentError('Cantidades y valores no pueden ser negativos.');
+    final weightError = quote.validateWeights();
+    if (weightError != null) throw ArgumentError(weightError);
     final itemCount = quote.includedItemCount;
     // Un batch admite 500 escrituras: objetivos + actividades + cotización +
     // finanzas.
@@ -74,8 +78,7 @@ class FirestoreProjectQuoteRepository implements ProjectQuoteRepository {
     final financials = await _financials.doc(project.id).get();
 
     final batch = _firestore.batch();
-    final objectiveWeights =
-        QuoteWeights.distribute(chapters.map((c) => c.subtotal).toList());
+    final objectiveWeights = quote.chapterWeights;
     final savedChapters = <QuoteChapter>[];
     for (var c = 0; c < chapters.length; c++) {
       final chapter = chapters[c];
@@ -96,8 +99,7 @@ class FirestoreProjectQuoteRepository implements ProjectQuoteRepository {
         'updatedAt': FieldValue.serverTimestamp(),
       });
       final items = chapter.includedItems;
-      final weights =
-          QuoteWeights.distribute(items.map((i) => i.value).toList());
+      final weights = chapter.itemWeights;
       final savedItems = <QuoteItem>[];
       for (var i = 0; i < items.length; i++) {
         final item = items[i];

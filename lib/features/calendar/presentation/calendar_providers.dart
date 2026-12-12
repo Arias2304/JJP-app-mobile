@@ -53,8 +53,9 @@ CalendarRange _itemsRange(
       CalendarRange(today, today.add(const Duration(days: 1))),
     CalendarListRange.next7Days =>
       CalendarRange(today, today.add(const Duration(days: 7))),
+    // Incluye vencidas antiguas: el inicio las cuenta sin límite de fecha.
     CalendarListRange.deadlines => CalendarRange(
-        DateTime(today.year, today.month - 3),
+        DateTime(today.year - 2, today.month),
         today.add(const Duration(days: 2))),
     // A bounded window avoids an unbounded Firestore download while still
     // making the list useful for planning and recent follow-up.
@@ -83,10 +84,26 @@ final calendarItemsProvider =
       : (ref.watch(projectsProvider).valueOrNull ?? const [])
           .map((project) => project.id)
           .toList();
-  return ref.watch(calendarRepositoryProvider).watchItemsForRange(
+  // Admin lee todas las tareas: se ocultan las de obras eliminadas.
+  final active = actor.role == UserRole.admin
+      ? ref
+          .watch(projectsProvider)
+          .valueOrNull
+          ?.map((project) => project.id)
+          .toSet()
+      : null;
+  return ref
+      .watch(calendarRepositoryProvider)
+      .watchItemsForRange(
         actor: actor,
         accessibleProjectIds: projectIds,
         start: range.start,
         end: range.end,
-      );
+      )
+      .map((items) => active == null
+          ? items
+          : items
+              .where((item) =>
+                  item.projectId == null || active.contains(item.projectId))
+              .toList());
 });

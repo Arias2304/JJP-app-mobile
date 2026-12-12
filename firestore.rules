@@ -11,8 +11,26 @@ service cloud.firestore {
     // Borrado lógico: una obra eliminada por Admin se conserva, pero Gestor y
     // Supervisor pierden todo acceso a ella y a su estructura.
     function notDeleted(data) { return data.get('isDeleted', false) != true; }
-    function isSupervisor(projectId) { return hasRole('supervisor') && projectData(projectId).supervisorId == request.auth.uid && notDeleted(projectData(projectId)); }
-    function isManager(projectId) { return hasRole('manager') && projectData(projectId).managerId == request.auth.uid && notDeleted(projectData(projectId)); }
+    // Una obra puede tener varios gestores y supervisores (managerIds,
+    // supervisorIds). managerId/supervisorId se conservan como el principal y
+    // para obras creadas antes de las listas.
+    function listsUser(data, single, many) { return data.get(single, '') == request.auth.uid || request.auth.uid in data.get(many, []); }
+    function managesProject(data) { return listsUser(data, 'managerId', 'managerIds'); }
+    function supervisesProject(data) { return listsUser(data, 'supervisorId', 'supervisorIds'); }
+    function isSupervisor(projectId) { return hasRole('supervisor') && supervisesProject(projectData(projectId)) && notDeleted(projectData(projectId)); }
+    function isManager(projectId) { return hasRole('manager') && managesProject(projectData(projectId)) && notDeleted(projectData(projectId)); }
+    // Visibilidad por tarea que decide el Admin: por defecto la ven todos los
+    // gestores y supervisores de la obra.
+    function hiddenFrom(taskData, role) { return role == 'manager' ? taskData.get('hiddenFromManagers', false) == true : taskData.get('hiddenFromSupervisors', false) == true; }
+    // Primera etapa de aprobación de un avance: se salta la de un rol que no
+    // ve la tarea.
+    function reportEntryStatus(taskData) {
+      return !hiddenFrom(taskData, 'supervisor') ? 'pending_supervisor'
+        : !hiddenFrom(taskData, 'manager') ? 'pending_manager' : 'pending_admin';
+    }
+    function afterSupervisorStatus(taskData) {
+      return !hiddenFrom(taskData, 'manager') ? 'pending_manager' : 'pending_admin';
+    }
     function isWorker(projectId) { return isProjectMember(projectId) && member(projectId, request.auth.uid).data.projectRole == 'worker'; }
     function isClient(projectId) { return isProjectMember(projectId) && member(projectId, request.auth.uid).data.projectRole == 'client'; }
     function task(taskId) { return get(/databases/$(database)/documents/tasks/$(taskId)); }
@@ -61,7 +79,7 @@ service cloud.firestore {
           'assignedUserIds', 'priority', 'status', 'dueDate',
           'scheduledStart', 'scheduledEnd', 'completedAt', 'completedBy',
           'progressPercentage', 'weight', 'objectivesCount', 'createdBy',
-          'createdAt', 'updatedAt'
+          'createdAt', 'updatedAt', 'hiddenFromManagers', 'hiddenFromSupervisors'
         ]) && data.keys().hasAll([
           'projectId', 'objectiveId', 'activityId', 'title', 'description',
           'assignedUserIds', 'priority', 'status', 'dueDate',
@@ -91,6 +109,8 @@ service cloud.firestore {
         && data.assignedUserIds is list
         && data.priority in ['high', 'medium', 'low']
         && data.status in ['pending', 'in_progress', 'completed', 'cancelled']
+        && data.get('hiddenFromManagers', false) is bool
+        && data.get('hiddenFromSupervisors', false) is bool
         && validTaskSchedule(data);
     }
     // Operational tasks are deliberately separate from `tasks`: they do not
@@ -259,7 +279,8 @@ service cloud.firestore {
             && request.resource.data.type == 'progressPendingSupervisor'
             && request.resource.data.entityType == 'taskProgressReport'
             && get(/databases/$(database)/documents/task_progress_reports/$(request.resource.data.entityId)).data.createdBy == request.auth.uid
-            && get(/databases/$(database)/documents/projects/$(request.resource.data.projectId)).data.supervisorId == request.resource.data.userId))
+            && request.resource.data.userId in [get(/databases/$(database)/documents/projects/$(request.resource.data.projectId)).data.get('supervisorId', '')]
+              .concat(get(/databases/$(database)/documents/projects/$(request.resource.data.projectId)).data.get('supervisorIds', []))))
         && request.resource.data.keys().hasAll([
           'userId', 'type', 'title', 'message', 'entityType', 'entityId',
           'isRead', 'createdAt', 'createdBySystem'
@@ -305,17 +326,22 @@ service cloud.firestore {
       // `list` mantiene la condición directa para que Firestore acepte las
       // consultas por managerId/supervisorId; la app filtra las eliminadas.
       // `get` niega una obra eliminada a quien no es Admin.
+      // Consultas de la app: managerId/supervisorId == uid (obras antiguas) y
+      // managerIds/supervisorIds array-contains uid (varios responsables).
       allow list: if isAdmin()
         || (signedIn() && resource.data.managerId == request.auth.uid)
-        || (signedIn() && resource.data.supervisorId == request.auth.uid);
+        || (signedIn() && resource.data.supervisorId == request.auth.uid)
+        || (signedIn() && request.auth.uid in resource.data.managerIds)
+        || (signedIn() && request.auth.uid in resource.data.supervisorIds);
       allow get: if isAdmin()
         || (signedIn() && notDeleted(resource.data)
-          && (resource.data.managerId == request.auth.uid
-            || resource.data.supervisorId == request.auth.uid));
+          && (managesProject(resource.data) || supervisesProject(resource.data)));
       allow create: if isAdmin()
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.managerId is string
         && request.resource.data.supervisorId is string
+        && request.resource.data.get('managerIds', []) is list
+        && request.resource.data.get('supervisorIds', []) is list
         && request.resource.data.clientIds is list
         // Manual: nace con una tarea inicial. Con cotización: nace sin tareas
         // (los objetivos y actividades se importan del Excel justo después).
@@ -557,7 +583,11 @@ service cloud.firestore {
         && (canConfigureInternal(resource.data.projectId) ||
           (request.resource.data.weight == resource.data.weight
             && request.resource.data.progressPercentage == resource.data.progressPercentage
-            && supervisorOperationalFieldsUnchanged(resource.data, request.resource.data)));
+            && supervisorOperationalFieldsUnchanged(resource.data, request.resource.data)))
+        // Solo Admin decide qué roles ven la tarea.
+        && (isAdmin()
+          || (request.resource.data.get('hiddenFromManagers', false) == resource.data.get('hiddenFromManagers', false)
+            && request.resource.data.get('hiddenFromSupervisors', false) == resource.data.get('hiddenFromSupervisors', false)));
       allow delete: if isAdmin();
     }
 
@@ -591,15 +621,23 @@ service cloud.firestore {
     match /tasks/{taskId} {
       // Workers use worker_task_views. Firestore cannot redact the internal
       // weight and aggregate progress fields from a task document.
-      allow read: if isAdmin() || isManager(resource.data.projectId)
+      // `list` no puede filtrar la visibilidad por rol (Firestore no consulta
+      // "no contiene"): la app oculta esas tareas en las listas y `get` niega
+      // abrir una tarea oculta para el rol.
+      allow list: if isAdmin() || isManager(resource.data.projectId)
         || isSupervisor(resource.data.projectId);
+      allow get: if isAdmin()
+        || (isManager(resource.data.projectId) && !hiddenFrom(resource.data, 'manager'))
+        || (isSupervisor(resource.data.projectId) && !hiddenFrom(resource.data, 'supervisor'));
       allow create: if canManageStructure(request.resource.data.projectId)
         && validTaskHierarchy(request.resource.data)
         && validTaskValues(request.resource.data)
         && validInternalWeight(request.resource.data)
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.objectivesCount == 0
-        && request.resource.data.progressPercentage == 0;
+        && request.resource.data.progressPercentage == 0
+        && (isAdmin() || (!hiddenFrom(request.resource.data, 'manager')
+          && !hiddenFrom(request.resource.data, 'supervisor')));
       allow update: if canManageStructure(resource.data.projectId)
         && request.resource.data.projectId == resource.data.projectId
         && request.resource.data.createdBy == resource.data.createdBy
@@ -624,7 +662,11 @@ service cloud.firestore {
         && (canConfigureInternal(resource.data.projectId) ||
           (request.resource.data.weight == resource.data.weight
             && request.resource.data.progressPercentage == resource.data.progressPercentage
-            && supervisorOperationalFieldsUnchanged(resource.data, request.resource.data)));
+            && supervisorOperationalFieldsUnchanged(resource.data, request.resource.data)))
+        // Solo Admin decide qué roles ven la tarea.
+        && (isAdmin()
+          || (request.resource.data.get('hiddenFromManagers', false) == resource.data.get('hiddenFromManagers', false)
+            && request.resource.data.get('hiddenFromSupervisors', false) == resource.data.get('hiddenFromSupervisors', false)));
       allow delete: if isAdmin();
     }
 
@@ -668,6 +710,26 @@ service cloud.firestore {
         && request.resource.data.importedBy == request.auth.uid
         && request.resource.data.importedAt == request.time;
       allow update, delete: if false;
+    }
+
+    // Valor que se le paga al trabajador por una tarea (opcional). Es la
+    // cotización interna: solo Admin la lee y la escribe; el Gestor ve solo
+    // la cotización del cliente. El ID del documento es el de la tarea.
+    match /task_payments/{taskId} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly([
+          'projectId', 'taskId', 'activityId', 'workerPayAmount',
+          'updatedBy', 'updatedAt'
+        ])
+        && request.resource.data.taskId == taskId
+        && request.resource.data.projectId == task(taskId).data.projectId
+        && (request.resource.data.activityId == null || request.resource.data.activityId is string)
+        && request.resource.data.workerPayAmount is number
+        && request.resource.data.workerPayAmount >= 0
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isAdmin();
     }
 
     match /project_financials/{projectId} {
@@ -778,7 +840,7 @@ service cloud.firestore {
         && request.resource.data.description.size() <= 2000
         && request.resource.data.workDate is timestamp
         && request.resource.data.workDate <= request.time
-        && request.resource.data.status == 'pending_supervisor'
+        && request.resource.data.status == reportEntryStatus(task(request.resource.data.taskId).data)
         && request.resource.data.approvalHistory.size() == 0
         && request.resource.data.rejectedByRole == null
         && request.resource.data.rejectedBy == null
@@ -844,7 +906,7 @@ service cloud.firestore {
               && request.resource.data.approvalHistory.admin.createdAt is timestamp))
         && ((isSupervisor(resource.data.projectId)
               && resource.data.status == 'pending_supervisor'
-              && request.resource.data.status == 'pending_manager')
+              && request.resource.data.status == afterSupervisorStatus(task(resource.data.taskId).data))
           || (isManager(resource.data.projectId)
               && resource.data.status == 'pending_manager'
               && request.resource.data.status == 'pending_admin')

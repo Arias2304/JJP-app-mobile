@@ -8,6 +8,7 @@ import '../../features/auth/presentation/auth_providers.dart';
 import '../../features/auth/presentation/login_page.dart';
 import '../../features/auth/presentation/recovery_page.dart';
 import '../../features/auth/presentation/restricted_page.dart';
+import '../../features/calendar/domain/calendar_item.dart';
 import '../../features/calendar/presentation/calendar_page.dart';
 import '../../features/client/presentation/client_project_pages.dart';
 import '../../features/dashboard/presentation/dashboard_page.dart';
@@ -243,14 +244,20 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           builder: (_, __) => const AccessGuard(child: TasksPage())),
       GoRoute(
         path: '/calendar',
-        builder: (_, __) => const AccessGuard(
-          allowedRoles: [
+        builder: (_, state) => AccessGuard(
+          allowedRoles: const [
             UserRole.admin,
             UserRole.manager,
             UserRole.supervisor,
             UserRole.worker,
           ],
-          child: CalendarPage(),
+          // ?deadline=overdue|dueToday abre la lista ya filtrada (desde las
+          // tarjetas del inicio).
+          child: CalendarPage(
+              initialDeadline: CalendarDeadlineFilter.values
+                  .where((value) =>
+                      value.name == state.uri.queryParameters['deadline'])
+                  .firstOrNull),
         ),
       ),
       GoRoute(

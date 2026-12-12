@@ -98,12 +98,17 @@ class FirestoreTaskCommentRepository implements TaskCommentRepository {
         member.data()?['projectRole'] == 'worker';
   }
 
+  /// Supervisor principal (obras antiguas) o en la lista de supervisores.
+  static bool _supervises(Map<String, dynamic> project, String uid) =>
+      project['supervisorId'] == uid ||
+      (project['supervisorIds'] as List? ?? const []).contains(uid);
+
   Future<bool> _mayParticipate(TaskComment root, UserProfile actor) async {
     if (!actor.isActive || actor.role == UserRole.client) return false;
     if (actor.role == UserRole.admin) return true;
     if (actor.role == UserRole.supervisor) {
       final project = await _projects.doc(root.projectId).get();
-      return project.exists && project.data()?['supervisorId'] == actor.uid;
+      return project.exists && _supervises(project.data()!, actor.uid);
     }
     return actor.role == UserRole.worker &&
         root.authorId == actor.uid &&
@@ -119,7 +124,7 @@ class FirestoreTaskCommentRepository implements TaskCommentRepository {
   }) async {
     if (actor.role == UserRole.supervisor) {
       final project = await _projects.doc(task.projectId).get();
-      if (!project.exists || project.data()?['supervisorId'] != actor.uid) {
+      if (!project.exists || !_supervises(project.data()!, actor.uid)) {
         throw StateError('No tienes permiso para comentar en esta obra.');
       }
     }

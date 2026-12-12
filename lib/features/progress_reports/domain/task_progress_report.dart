@@ -38,6 +38,24 @@ extension TaskProgressReportStatusX on TaskProgressReportStatus {
       };
 }
 
+/// Etapas de aprobación según la visibilidad de la tarea: si el Admin la
+/// oculta a supervisores o gestores, su etapa se salta. Debe coincidir con
+/// `reportEntryStatus`/`afterSupervisorStatus` de firestore.rules.
+abstract final class ProgressReportFlow {
+  static TaskProgressReportStatus entryStatus(
+          {required bool hiddenFromSupervisors,
+          required bool hiddenFromManagers}) =>
+      !hiddenFromSupervisors
+          ? TaskProgressReportStatus.pendingSupervisor
+          : afterSupervisor(hiddenFromManagers: hiddenFromManagers);
+
+  static TaskProgressReportStatus afterSupervisor(
+          {required bool hiddenFromManagers}) =>
+      hiddenFromManagers
+          ? TaskProgressReportStatus.pendingAdmin
+          : TaskProgressReportStatus.pendingManager;
+}
+
 class ProgressReportApproval {
   const ProgressReportApproval({
     required this.role,

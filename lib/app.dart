@@ -12,6 +12,22 @@ import 'core/theme/app_theme.dart';
 import 'features/auth/presentation/auth_providers.dart';
 import 'shared/widgets/configuration_required_page.dart';
 
+/// Reserva el espacio de la barra de navegación de Android (botones atrás,
+/// inicio, recientes) en todas las pantallas. Con pantalla completa
+/// (edge-to-edge, obligatoria desde Android 15) esa barra se dibuja encima de
+/// la app y tapaba el último botón de los formularios. Solo se ajusta el
+/// borde inferior: arriba ya lo resuelve el AppBar.
+class SystemNavigationInset extends StatelessWidget {
+  const SystemNavigationInset({required this.child, super.key});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        child: SafeArea(
+            top: false, left: false, right: false, child: child),
+      );
+}
+
 class JjpApp extends ConsumerStatefulWidget {
   const JjpApp({this.onRetryFirebase, super.key});
 
@@ -108,6 +124,7 @@ class _JjpAppState extends ConsumerState<JjpApp> {
       return MaterialApp(
         debugShowCheckedModeBanner: false,
         theme: AppTheme.theme,
+        builder: (context, child) => SystemNavigationInset(child: child!),
         home: ConfigurationRequiredPage(onRetry: widget.onRetryFirebase),
       );
     }
@@ -120,6 +137,7 @@ class _JjpAppState extends ConsumerState<JjpApp> {
       title: 'JJP Ingeniería',
       theme: AppTheme.theme,
       routerConfig: ref.watch(appRouterProvider),
+      builder: (context, child) => SystemNavigationInset(child: child!),
     );
   }
 }

@@ -7,8 +7,8 @@ abstract final class ProjectPolicy {
           {required bool isMember}) =>
       switch (actor.role) {
         UserRole.admin => true,
-        UserRole.manager => project.managerId == actor.uid,
-        UserRole.supervisor => project.supervisorId == actor.uid,
+        UserRole.manager => project.isManagedBy(actor.uid),
+        UserRole.supervisor => project.isSupervisedBy(actor.uid),
         UserRole.worker || UserRole.client => isMember,
         null => false,
       };
@@ -22,13 +22,13 @@ abstract final class ProjectPolicy {
 
   static bool canManageProjectTeam(UserProfile actor, Project project) =>
       actor.role == UserRole.admin ||
-      (actor.role == UserRole.supervisor && project.supervisorId == actor.uid);
+      (actor.role == UserRole.supervisor && project.isSupervisedBy(actor.uid));
   static bool canChangeSupervisor(UserProfile actor) =>
       actor.role == UserRole.admin;
   static bool canManageTasks(UserProfile actor, Project project) =>
       actor.role == UserRole.admin ||
-      (actor.role == UserRole.supervisor && project.supervisorId == actor.uid) ||
-      (actor.role == UserRole.manager && project.managerId == actor.uid);
+      (actor.role == UserRole.supervisor && project.isSupervisedBy(actor.uid)) ||
+      (actor.role == UserRole.manager && project.isManagedBy(actor.uid));
   /// Objectives define the project scope: only Admin creates them. Gestor and
   /// Supervisor may still edit them through [canManageTasks].
   static bool canCreateObjective(UserProfile actor) =>
@@ -43,15 +43,15 @@ abstract final class ProjectPolicy {
       canManageTasks(actor, project);
   static bool canConfigureWeights(UserProfile actor, Project project) =>
       actor.role == UserRole.admin ||
-      (actor.role == UserRole.manager && project.managerId == actor.uid);
+      (actor.role == UserRole.manager && project.isManagedBy(actor.uid));
   static bool canViewFinancials(UserProfile actor, Project project) =>
       actor.role == UserRole.admin ||
-      (actor.role == UserRole.manager && project.managerId == actor.uid);
+      (actor.role == UserRole.manager && project.isManagedBy(actor.uid));
   static bool canPublishClientContent(UserProfile actor) =>
       actor.role == UserRole.admin;
   static bool canViewTimeline(UserProfile actor, Project project) =>
       actor.role == UserRole.admin ||
-      (actor.role == UserRole.manager && project.managerId == actor.uid);
+      (actor.role == UserRole.manager && project.isManagedBy(actor.uid));
   static bool canSubmitProgress(UserProfile actor, ProjectTask task) =>
       actor.role == UserRole.worker && task.assignedUserIds.contains(actor.uid);
   static bool canCompleteProject(Project project) =>

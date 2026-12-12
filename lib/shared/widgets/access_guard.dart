@@ -7,6 +7,29 @@ import '../../features/auth/presentation/auth_providers.dart';
 import '../../features/users/domain/user_profile.dart';
 import 'app_loader.dart';
 
+/// Botón "atrás" del sistema: si la pantalla está sobre otra, vuelve a ella
+/// (comportamiento normal). Si es la primera de la pila y no es el inicio
+/// (por ejemplo, una sección abierta desde el menú), vuelve al inicio en vez
+/// de cerrar la app. Así la última pantalla antes de salir siempre es el
+/// inicio con las obras.
+class HomeBackScope extends StatelessWidget {
+  const HomeBackScope({required this.home, required this.child, super.key});
+  final String home;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final isHome = GoRouterState.of(context).uri.path == home;
+    return PopScope(
+      canPop: isHome || Navigator.of(context).canPop(),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && context.mounted) context.go(home);
+      },
+      child: child,
+    );
+  }
+}
+
 class AccessGuard extends ConsumerWidget {
   const AccessGuard(
       {required this.child, this.requiredRole, this.allowedRoles, super.key});
@@ -21,7 +44,7 @@ class AccessGuard extends ConsumerWidget {
     if (state?.status == AccessStatus.valid &&
         (requiredRole == null || state!.user!.role == requiredRole) &&
         (allowedRoles == null || allowedRoles!.contains(state!.user!.role))) {
-      return child;
+      return HomeBackScope(home: dashboardPathFor(state!.user!.role!), child: child);
     }
     if (state?.status == AccessStatus.valid && state?.user?.role != null) {
       return Scaffold(

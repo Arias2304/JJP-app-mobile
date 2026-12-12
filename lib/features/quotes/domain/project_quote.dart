@@ -1,5 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import 'quote_weights.dart';
+
 /// Ítem de una cotización. En la obra se convierte en una actividad.
 class QuoteItem {
   const QuoteItem({
@@ -10,10 +12,15 @@ class QuoteItem {
     this.observation = '',
     this.included = true,
     this.activityId,
+    this.weight,
   });
 
   final String description, unit, observation;
   final num quantity, unitPrice;
+
+  /// Peso manual de la actividad dentro de su objetivo (%). Null: se reparte
+  /// automáticamente según el valor.
+  final num? weight;
 
   /// Si se importa a la obra. Los ítems con cantidad 0 o vacía (opciones no
   /// contratadas) llegan desmarcados, salvo que tengan observación
@@ -23,15 +30,24 @@ class QuoteItem {
 
   num get value => (quantity * unitPrice).round();
 
-  QuoteItem copyWith({String? description, bool? included, String? activityId}) =>
+  QuoteItem copyWith(
+          {String? description,
+          num? quantity,
+          String? unit,
+          num? unitPrice,
+          String? observation,
+          bool? included,
+          String? activityId,
+          num? Function()? weight}) =>
       QuoteItem(
           description: description ?? this.description,
-          quantity: quantity,
-          unit: unit,
-          unitPrice: unitPrice,
-          observation: observation,
+          quantity: quantity ?? this.quantity,
+          unit: unit ?? this.unit,
+          unitPrice: unitPrice ?? this.unitPrice,
+          observation: observation ?? this.observation,
           included: included ?? this.included,
-          activityId: activityId ?? this.activityId);
+          activityId: activityId ?? this.activityId,
+          weight: weight == null ? this.weight : weight());
 
   Map<String, dynamic> toMap() => {
         'description': description,
@@ -41,6 +57,7 @@ class QuoteItem {
         'value': value,
         'observation': observation,
         'activityId': activityId,
+        if (weight != null) 'weight': weight,
       };
 
   factory QuoteItem.fromMap(Map<String, dynamic> data) => QuoteItem(
@@ -50,6 +67,7 @@ class QuoteItem {
         unitPrice: data['unitPrice'] as num? ?? 0,
         observation: data['observation'] as String? ?? '',
         activityId: data['activityId'] as String?,
+        weight: data['weight'] as num?,
       );
 }
 
@@ -57,11 +75,17 @@ class QuoteItem {
 /// convierte en un objetivo.
 class QuoteChapter {
   const QuoteChapter(
-      {required this.title, required this.items, this.objectiveId});
+      {required this.title,
+      required this.items,
+      this.objectiveId,
+      this.weight});
 
   final String title;
   final List<QuoteItem> items;
   final String? objectiveId;
+
+  /// Peso manual del objetivo en la obra (%). Null: automático por valor.
+  final num? weight;
 
   List<QuoteItem> get includedItems =>
       items.where((item) => item.included).toList();
@@ -69,15 +93,26 @@ class QuoteChapter {
       includedItems.fold<num>(0, (total, item) => total + item.value);
 
   QuoteChapter copyWith(
-          {String? title, List<QuoteItem>? items, String? objectiveId}) =>
+          {String? title,
+          List<QuoteItem>? items,
+          String? objectiveId,
+          num? Function()? weight}) =>
       QuoteChapter(
           title: title ?? this.title,
           items: items ?? this.items,
-          objectiveId: objectiveId ?? this.objectiveId);
+          objectiveId: objectiveId ?? this.objectiveId,
+          weight: weight == null ? this.weight : weight());
+
+  /// Pesos de los ítems marcados, en su orden: los manuales se respetan y el
+  /// resto se reparte por valor.
+  List<num> get itemWeights => QuoteWeights.resolve(
+      includedItems.map((item) => item.value).toList(),
+      includedItems.map((item) => item.weight).toList());
 
   Map<String, dynamic> toMap() => {
         'title': title,
         'subtotal': subtotal,
+        if (weight != null) 'weight': weight,
         'objectiveId': objectiveId,
         'items': includedItems.map((item) => item.toMap()).toList(),
       };
@@ -147,6 +182,25 @@ class ProjectQuote {
       includedItemCount;
   num get includedSubtotal =>
       chapters.fold<num>(0, (total, chapter) => total + chapter.subtotal);
+
+  /// Pesos de los capítulos que se importan (alineados con
+  /// [includedChapters]).
+  List<num> get chapterWeights => QuoteWeights.resolve(
+      includedChapters.map((chapter) => chapter.subtotal).toList(),
+      includedChapters.map((chapter) => chapter.weight).toList());
+
+  /// Error si los pesos manuales no permiten sumar 100 %; null si son válidos.
+  String? validateWeights() {
+    final chapterError = QuoteWeights.validate(
+        includedChapters.map((chapter) => chapter.weight).toList());
+    if (chapterError != null) return 'Objetivos: $chapterError';
+    for (final chapter in includedChapters) {
+      final error = QuoteWeights.validate(
+          chapter.includedItems.map((item) => item.weight).toList());
+      if (error != null) return '${chapter.title}: $error';
+    }
+    return null;
+  }
 
   /// Lo que paga el cliente: el total del Excel (con cargos como AIU o IVA)
   /// o, si no lo trae, la suma de los ítems seleccionados. Se guarda como

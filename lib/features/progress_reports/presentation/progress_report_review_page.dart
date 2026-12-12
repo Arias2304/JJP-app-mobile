@@ -69,10 +69,10 @@ class _ReviewPageState extends ConsumerState<ProgressReportReviewPage> {
         report.createdBy;
     final canReview = actor != null &&
         ((actor.role == UserRole.supervisor &&
-                project.supervisorId == actor.uid &&
+                project.isSupervisedBy(actor.uid) &&
                 report.status == TaskProgressReportStatus.pendingSupervisor) ||
             (actor.role == UserRole.manager &&
-                project.managerId == actor.uid &&
+                project.isManagedBy(actor.uid) &&
                 report.status == TaskProgressReportStatus.pendingManager) ||
             (actor.role == UserRole.admin &&
                 report.status == TaskProgressReportStatus.pendingAdmin));

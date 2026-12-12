@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/errors/app_error_mapper.dart';
 import '../../../shared/widgets/app_loader.dart';
 import '../../users/domain/user_profile.dart';
 import '../domain/project_member.dart';
@@ -18,8 +19,8 @@ class ProjectTeamPage extends ConsumerStatefulWidget {
 }
 
 class _ProjectTeamPageState extends ConsumerState<ProjectTeamPage> {
-  String? _manager;
-  String? _supervisor;
+  final _managers = <String>{};
+  final _supervisors = <String>{};
   final _clients = <String>{};
   final _workers = <String>{};
   bool _loaded = false;
@@ -49,8 +50,8 @@ class _ProjectTeamPageState extends ConsumerState<ProjectTeamPage> {
               child: Text('No tienes permiso para gestionar el equipo.')));
     if (!_loaded) {
       _loaded = true;
-      _manager = project.managerId;
-      _supervisor = project.supervisorId;
+      _managers.addAll(project.managers);
+      _supervisors.addAll(project.supervisors);
       _clients.addAll(memberList
           .where((m) => m.role == ProjectMemberRole.client)
           .map((m) => m.userId));
@@ -65,27 +66,19 @@ class _ProjectTeamPageState extends ConsumerState<ProjectTeamPage> {
         padding: const EdgeInsets.all(18),
         children: [
           const Text(
-              'El gestor es obligatorio. Supervisor, clientes y trabajadores se pueden asignar cuando se definan.'),
-          const SizedBox(height: 18),
-          DropdownButtonFormField<String>(
-            initialValue: _manager?.isEmpty ?? true ? null : _manager,
-            decoration: const InputDecoration(labelText: 'GESTOR *'),
-            items: managers
-                .map((u) => DropdownMenuItem(value: u.uid, child: Text(u.fullName)))
-                .toList(),
-            onChanged: isAdmin ? (id) => setState(() => _manager = id) : null,
-          ),
-          const SizedBox(height: 14),
-          DropdownButtonFormField<String>(
-            initialValue: _supervisor?.isEmpty ?? true ? null : _supervisor,
-            decoration: const InputDecoration(labelText: 'SUPERVISOR'),
-            items: supervisors
-                .map((u) =>
-                    DropdownMenuItem(value: u.uid, child: Text(u.fullName)))
-                .toList(),
-            onChanged:
-                isAdmin ? (id) => setState(() => _supervisor = id) : null,
-          ),
+              'Al menos un gestor es obligatorio. Puedes asignar varios gestores y supervisores; clientes y trabajadores se asignan cuando se definan.'),
+          _TeamSelector(
+              title: 'Gestores *',
+              users: managers,
+              selected: _managers,
+              enabled: isAdmin,
+              onChanged: () => setState(() {})),
+          _TeamSelector(
+              title: 'Supervisores',
+              users: supervisors,
+              selected: _supervisors,
+              enabled: isAdmin,
+              onChanged: () => setState(() {})),
           _TeamSelector(
               title: 'Clientes',
               users: clients,
@@ -101,7 +94,7 @@ class _ProjectTeamPageState extends ConsumerState<ProjectTeamPage> {
           if (action.hasError)
             Padding(
                 padding: const EdgeInsets.only(top: 12),
-                child: Text('${action.error}',
+                child: Text(AppErrorMapper.message(action.error!),
                     style: const TextStyle(color: AppColors.danger))),
           const SizedBox(height: 20),
           FilledButton(
@@ -110,7 +103,8 @@ class _ProjectTeamPageState extends ConsumerState<ProjectTeamPage> {
                 : () async {
                     final ok = await ref
                         .read(projectActionProvider.notifier)
-                        .setMembers(project, _manager ?? '', _supervisor ?? '',
+                        .setMembers(project, _ordered(_managers, project.managers),
+                            _ordered(_supervisors, project.supervisors),
                             _clients.toList(), _workers.toList());
                     if (!context.mounted || !ok) return;
                     Navigator.of(context).pop();
@@ -123,6 +117,14 @@ class _ProjectTeamPageState extends ConsumerState<ProjectTeamPage> {
   }
 }
 
+/// Conserva el orden actual para que el principal (el primero) no cambie si
+/// sigue seleccionado; los nuevos van al final.
+List<String> _ordered(Set<String> selected, List<String> current) => [
+      ...current.where(selected.contains),
+      ...selected.where((id) => !current.contains(id)),
+    ];
+
+/// Selector de varias personas con chips.
 class _TeamSelector extends StatelessWidget {
   const _TeamSelector(
       {required this.title,

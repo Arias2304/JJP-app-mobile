@@ -1,6 +1,7 @@
 // ignore_for_file: curly_braces_in_flow_control_structures
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -9,17 +10,19 @@ import '../../../core/errors/app_error_mapper.dart';
 import '../../../core/utils/colombian_business_days.dart';
 import '../../../shared/widgets/app_card.dart';
 import '../../../shared/widgets/app_loader.dart';
-import '../../../shared/widgets/text_input_dialog.dart';
+import '../../../shared/widgets/input_formatters.dart';
 import '../../projects/domain/project.dart';
 import '../../projects/domain/project_financials.dart' show formatCop;
+import '../../projects/domain/task_payment.dart';
 import '../../projects/presentation/project_providers.dart';
+import '../../projects/presentation/task_admin_options.dart'
+    show projectTaskPaymentsProvider;
 import '../../users/domain/user_profile.dart';
 import '../data/document_picker.dart';
 import '../data/project_quote_repository.dart';
 import '../data/xlsx_reader.dart';
 import '../domain/project_quote.dart';
 import '../domain/quote_parser.dart';
-import '../domain/quote_weights.dart';
 
 /// La cotización tiene valores en pesos: solo Admin y el Gestor de la obra
 /// hacen la consulta (las reglas la niegan al resto).
@@ -29,7 +32,7 @@ final projectQuoteProvider =
   if (user == null) return Stream.value(null);
   if (user.role == UserRole.manager) {
     final project = ref.watch(projectProvider(projectId)).valueOrNull;
-    if (project == null || project.managerId != user.uid) {
+    if (project == null || !project.isManagedBy(user.uid)) {
       return Stream.value(null);
     }
   } else if (user.role != UserRole.admin) {
@@ -83,26 +86,57 @@ class ProjectQuoteSection extends ConsumerWidget {
                   ],
                 ]));
           }
-          return _QuoteSummary(project: project, quote: data);
+          return _QuoteSummary(
+              project: project,
+              quote: data,
+              payments: isAdmin
+                  ? ref.watch(projectTaskPaymentsProvider(project.id)).valueOrNull
+                  : null);
         },
       ),
     ]);
   }
 }
 
-class _QuoteSummary extends StatelessWidget {
-  const _QuoteSummary({required this.project, required this.quote});
+class _QuoteSummary extends StatefulWidget {
+  const _QuoteSummary(
+      {required this.project, required this.quote, this.payments});
   final Project project;
   final ProjectQuote quote;
 
+  /// Pagos a trabajadores por tarea. Solo llegan para Admin: con ellos se
+  /// muestra la cotización interna (cobrado, pagado y ganancia).
+  final List<TaskPayment>? payments;
+
+  @override
+  State<_QuoteSummary> createState() => _QuoteSummaryState();
+}
+
+class _QuoteSummaryState extends State<_QuoteSummary> {
+  bool _internal = false;
+
   @override
   Widget build(BuildContext context) {
+    final project = widget.project;
+    final quote = widget.quote;
+    final payments = widget.payments;
+    if (_internal && payments != null)
+      return _InternalQuote(
+          quote: quote,
+          payments: payments,
+          onBack: () => setState(() => _internal = false));
     final days = quote.executionBusinessDays;
     final suggestedEnd = days == null
         ? null
         : ColombianBusinessDays.addBusinessDays(project.startDate, days);
     return AppCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (payments != null)
+        Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: _QuoteViewSwitch(
+                internal: false,
+                onChanged: (value) => setState(() => _internal = value))),
       _QuoteReference(quote: quote),
       if (suggestedEnd != null)
         Padding(
@@ -143,6 +177,104 @@ class _QuoteSummary extends StatelessWidget {
       if (quote.notes.isNotEmpty)
         Text(quote.notes,
             style: const TextStyle(fontSize: 11, color: AppColors.muted)),
+    ]));
+  }
+}
+
+/// Cambia entre la cotización del cliente y la interna (solo Admin).
+class _QuoteViewSwitch extends StatelessWidget {
+  const _QuoteViewSwitch({required this.internal, required this.onChanged});
+  final bool internal;
+  final ValueChanged<bool> onChanged;
+  @override
+  Widget build(BuildContext context) => SegmentedButton<bool>(
+        segments: const [
+          ButtonSegment(value: false, label: Text('Cliente')),
+          ButtonSegment(value: true, label: Text('Interna (Admin)')),
+        ],
+        selected: {internal},
+        onSelectionChanged: (value) => onChanged(value.single),
+      );
+}
+
+/// Cotización interna: por ítem, lo cobrado al cliente, lo pagado a los
+/// trabajadores en las tareas de su actividad y la ganancia. Solo Admin.
+class _InternalQuote extends StatelessWidget {
+  const _InternalQuote(
+      {required this.quote, required this.payments, required this.onBack});
+  final ProjectQuote quote;
+  final List<TaskPayment> payments;
+  final VoidCallback onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    final itemsTotal = quote.chapters.fold<num>(
+        0, (total, chapter) => total + chapter.subtotal);
+    final paidTotal = payments.fold<num>(0, (total, p) => total + p.amount);
+    final quoteActivities = {
+      for (final chapter in quote.chapters)
+        for (final item in chapter.items)
+          if (item.activityId != null) item.activityId!
+    };
+    // Pagos de tareas en actividades creadas a mano (fuera de la cotización).
+    final outside = payments
+        .where((p) => p.activityId == null || !quoteActivities.contains(p.activityId))
+        .fold<num>(0, (total, p) => total + p.amount);
+    final clientTotal = quote.clientBudgetAmount;
+    final overall =
+        InternalQuoteLine(clientValue: clientTotal, workerPay: paidTotal);
+    return AppCard(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _QuoteViewSwitch(internal: true, onChanged: (_) => onBack()),
+      const SizedBox(height: 10),
+      const Text(
+          'El pago al trabajador se registra en cada tarea (opcional). Aquí se suma por ítem de la cotización. Solo lo ve el administrador.',
+          style: TextStyle(fontSize: 11, color: AppColors.muted)),
+      const Divider(height: 24),
+      ...quote.chapters.map((chapter) {
+        final chapterPay = chapter.items.fold<num>(0,
+            (total, item) => total + InternalQuoteLine.payFor(item.activityId, payments));
+        return ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(bottom: 8),
+          title: Text(chapter.title,
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+          subtitle: Text(
+              'Cobrado ${formatCop(chapter.subtotal)} · Pagado ${formatCop(chapterPay)}',
+              style: const TextStyle(fontSize: 11, color: AppColors.muted)),
+          children: chapter.items.map((item) {
+            final line = InternalQuoteLine(
+                clientValue: item.value,
+                workerPay: InternalQuoteLine.payFor(item.activityId, payments));
+            return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(item.description,
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w700)),
+                      Text(
+                          'Cobrado ${formatCop(line.clientValue)} · Pagado ${formatCop(line.workerPay)} · Ganancia ${formatCop(line.margin)}',
+                          style: TextStyle(
+                              fontSize: 11,
+                              color: line.margin < 0
+                                  ? AppColors.danger
+                                  : AppColors.muted)),
+                    ]));
+          }).toList(),
+        );
+      }),
+      const Divider(height: 24),
+      _amountRow('Suma de ítems cotizados', itemsTotal),
+      _amountRow('Total cobrado al cliente', clientTotal),
+      _amountRow('Pagado a trabajadores', paidTotal),
+      if (outside > 0)
+        _amountRow('  · de tareas fuera de la cotización', outside),
+      _amountRow(
+          'Ganancia${overall.marginPercentage == null ? '' : ' (${overall.marginPercentage!.toStringAsFixed(1)} %)'}',
+          overall.margin,
+          bold: true),
     ]));
   }
 }
@@ -274,9 +406,6 @@ class _QuoteFileEditorState extends State<QuoteFileEditor> {
     _select(_quote!.copyWith(chapters: chapters));
   }
 
-  Future<String?> _editText(String title, String value) =>
-      showTextInputDialog(context, title: title, initialValue: value);
-
   @override
   Widget build(BuildContext context) {
     final quote = _quote;
@@ -314,27 +443,52 @@ class _QuoteFileEditorState extends State<QuoteFileEditor> {
   }
 
   static List<num?> _alignedItemWeights(QuoteChapter chapter) {
-    final weights = QuoteWeights.distribute(
-        chapter.includedItems.map((item) => item.value).toList());
+    final weights = chapter.itemWeights;
     var next = 0;
     return [
       for (final item in chapter.items) item.included ? weights[next++] : null
     ];
   }
 
+  Future<void> _editChapter(int index, QuoteChapter chapter) async {
+    final result = await showDialog<_ChapterEdit>(
+        context: context,
+        builder: (_) => _ChapterEditDialog(chapter: chapter));
+    if (!mounted || result == null) return;
+    _updateChapter(
+        index,
+        chapter.copyWith(
+            title: result.title, weight: () => result.weight));
+  }
+
+  Future<void> _editItem(int chapterIndex, QuoteChapter chapter, int index) async {
+    final item = chapter.items[index];
+    final result = await showDialog<QuoteItem>(
+        context: context, builder: (_) => _ItemEditDialog(item: item));
+    if (!mounted || result == null) return;
+    final items = [...chapter.items];
+    items[index] = result;
+    _updateChapter(chapterIndex, chapter.copyWith(items: items));
+  }
+
   List<Widget> _preview(ProjectQuote quote) {
-    // Pesos alineados con capítulos e ítems (null si no se importan).
+    // Pesos alineados con capítulos e ítems (null si no se importan). Los
+    // manuales se respetan; el resto se reparte por valor.
+    final weightError = quote.validateWeights();
     final included = quote.includedChapters;
     final includedWeights =
-        QuoteWeights.distribute(included.map((c) => c.subtotal).toList());
+        weightError == null ? quote.chapterWeights : const <num>[];
     final chapterWeights = [
       for (final chapter in quote.chapters)
-        included.contains(chapter)
+        included.contains(chapter) && includedWeights.isNotEmpty
             ? includedWeights[included.indexOf(chapter)]
             : null
     ];
     final itemWeights = [
-      for (final chapter in quote.chapters) _alignedItemWeights(chapter)
+      for (final chapter in quote.chapters)
+        weightError == null
+            ? _alignedItemWeights(chapter)
+            : List<num?>.filled(chapter.items.length, null)
     ];
     return [
       const SizedBox(height: 18),
@@ -352,6 +506,14 @@ class _QuoteFileEditorState extends State<QuoteFileEditor> {
                   ? 'Ocultar no cotizados'
                   : 'Ver no cotizados (${quote.excludedItemCount})')),
       ]),
+      const Text(
+          'Toca el lápiz para editar nombres, cantidades, unidades, valores, observaciones y pesos. Un peso vacío se calcula automáticamente según el valor.',
+          style: TextStyle(fontSize: 11, color: AppColors.muted)),
+      if (weightError != null)
+        Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text('Revisa los pesos: $weightError',
+                style: const TextStyle(color: AppColors.danger, fontSize: 12))),
       for (var c = 0; c < quote.chapters.length; c++)
         Builder(builder: (context) {
           final chapter = quote.chapters[c];
@@ -368,24 +530,16 @@ class _QuoteFileEditorState extends State<QuoteFileEditor> {
                               style: const TextStyle(
                                   fontWeight: FontWeight.w800))),
                       IconButton(
-                          tooltip: 'Cambiar nombre del objetivo',
+                          tooltip: 'Editar objetivo',
                           visualDensity: VisualDensity.compact,
                           icon: const Icon(Icons.edit_outlined, size: 18),
-                          onPressed: !_enabled
-                              ? null
-                              : () async {
-                                  final value = await _editText(
-                                      'Nombre del objetivo', chapter.title);
-                                  if (!mounted) return;
-                                  if (value != null && value.isNotEmpty)
-                                    _updateChapter(
-                                        c, chapter.copyWith(title: value));
-                                }),
+                          onPressed:
+                              !_enabled ? null : () => _editChapter(c, chapter)),
                     ]),
                     Text(
-                        weight == null
+                        chapter.includedItems.isEmpty
                             ? 'Sin ítems seleccionados: no se crea'
-                            : 'Objetivo · peso $weight % · ${formatCop(chapter.subtotal)}',
+                            : 'Objetivo · peso ${weight ?? '-'} %${chapter.weight != null ? ' (manual)' : ''} · ${formatCop(chapter.subtotal)}',
                         style: const TextStyle(
                             fontSize: 11, color: AppColors.muted)),
                     for (var i = 0; i < chapter.items.length; i++)
@@ -410,35 +564,246 @@ class _QuoteFileEditorState extends State<QuoteFileEditor> {
                             title: Text(item.description,
                                 style: const TextStyle(fontSize: 12)),
                             subtitle: Text(
-                                '${_quantity(item.quantity)} ${item.unit} · ${formatCop(item.value)}'
-                                '${itemWeight == null ? '' : ' · peso $itemWeight %'}'
+                                '${_quantity(item.quantity)} ${item.unit} × ${formatCop(item.unitPrice.round())} = ${formatCop(item.value)}'
+                                '${itemWeight == null ? '' : ' · peso $itemWeight %${item.weight != null ? ' (manual)' : ''}'}'
                                 '${item.observation.isEmpty ? '' : ' · ${item.observation}'}',
                                 style: const TextStyle(fontSize: 11)),
                             secondary: IconButton(
-                                tooltip: 'Editar nombre de la actividad',
+                                tooltip: 'Editar actividad',
                                 visualDensity: VisualDensity.compact,
                                 icon: const Icon(Icons.edit_outlined, size: 18),
                                 onPressed: !_enabled
                                     ? null
-                                    : () async {
-                                        final value = await _editText(
-                                            'Nombre de la actividad',
-                                            item.description);
-                                        if (!mounted ||
-                                            value == null ||
-                                            value.isEmpty) return;
-                                        final items = [...chapter.items];
-                                        items[i] =
-                                            item.copyWith(description: value);
-                                        _updateChapter(
-                                            c, chapter.copyWith(items: items));
-                                      }),
+                                    : () => _editItem(c, chapter, i)),
                           );
                         }),
                   ])));
         }),
     ];
   }
+}
+
+typedef _ChapterEdit = ({String title, num? weight});
+
+String _decimalText(num? value) => value == null
+    ? ''
+    : value == value.roundToDouble()
+        ? value.toInt().toString()
+        : value.toString().replaceAll('.', ',');
+
+String? _weightValidator(String? value) {
+  final weight = parseDecimal(value ?? '');
+  if (weight == null) return null; // vacío = automático
+  return weight <= 0 || weight > 100
+      ? 'Mayor que 0 y máximo 100'
+      : null;
+}
+
+/// Edita el nombre y el peso de un capítulo (objetivo).
+class _ChapterEditDialog extends StatefulWidget {
+  const _ChapterEditDialog({required this.chapter});
+  final QuoteChapter chapter;
+  @override
+  State<_ChapterEditDialog> createState() => _ChapterEditDialogState();
+}
+
+class _ChapterEditDialogState extends State<_ChapterEditDialog> {
+  final _form = GlobalKey<FormState>();
+  late final _title = TextEditingController(text: widget.chapter.title);
+  late final _weight =
+      TextEditingController(text: _decimalText(widget.chapter.weight));
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _weight.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Editar objetivo'),
+        content: Form(
+            key: _form,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextFormField(
+                  controller: _title,
+                  inputFormatters: [
+                    AppInputFormatters.text,
+                    LengthLimitingTextInputFormatter(120),
+                  ],
+                  decoration: const InputDecoration(labelText: 'NOMBRE *'),
+                  validator: (v) => v == null || v.trim().isEmpty
+                      ? 'Escribe el nombre'
+                      : null),
+              const SizedBox(height: 12),
+              TextFormField(
+                  controller: _weight,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: [AppInputFormatters.decimal()],
+                  decoration: const InputDecoration(
+                      labelText: 'PESO EN LA OBRA',
+                      suffixText: '%',
+                      helperText: 'Vacío: automático según el valor.'),
+                  validator: _weightValidator),
+            ])),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancelar')),
+          FilledButton(
+              onPressed: () {
+                if (!_form.currentState!.validate()) return;
+                Navigator.of(context).pop<_ChapterEdit>((
+                  title: _title.text.trim(),
+                  weight: parseDecimal(_weight.text),
+                ));
+              },
+              child: const Text('Guardar')),
+        ],
+      );
+}
+
+/// Edita todos los campos de un ítem (actividad) de la cotización.
+class _ItemEditDialog extends StatefulWidget {
+  const _ItemEditDialog({required this.item});
+  final QuoteItem item;
+  @override
+  State<_ItemEditDialog> createState() => _ItemEditDialogState();
+}
+
+class _ItemEditDialogState extends State<_ItemEditDialog> {
+  final _form = GlobalKey<FormState>();
+  late final _description =
+      TextEditingController(text: widget.item.description);
+  late final _quantity =
+      TextEditingController(text: _decimalText(widget.item.quantity));
+  late final _unit = TextEditingController(text: widget.item.unit);
+  late final _unitPrice = TextEditingController(
+      text: formatThousands(widget.item.unitPrice));
+  late final _observation =
+      TextEditingController(text: widget.item.observation);
+  late final _weight =
+      TextEditingController(text: _decimalText(widget.item.weight));
+
+  @override
+  void dispose() {
+    for (final controller in [
+      _description,
+      _quantity,
+      _unit,
+      _unitPrice,
+      _observation,
+      _weight
+    ]) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  num get _value =>
+      ((parseDecimal(_quantity.text) ?? 0) * (parseCurrency(_unitPrice.text) ?? 0))
+          .round();
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Editar actividad'),
+        scrollable: true,
+        content: Form(
+            key: _form,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextFormField(
+                  controller: _description,
+                  minLines: 1,
+                  maxLines: 3,
+                  inputFormatters: [
+                    AppInputFormatters.text,
+                    LengthLimitingTextInputFormatter(200),
+                  ],
+                  decoration: const InputDecoration(labelText: 'DESCRIPCIÓN *'),
+                  validator: (v) => v == null || v.trim().isEmpty
+                      ? 'Escribe la descripción'
+                      : null),
+              const SizedBox(height: 12),
+              Row(children: [
+                Expanded(
+                    child: TextFormField(
+                        controller: _quantity,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        inputFormatters: [
+                          AppInputFormatters.decimal(),
+                          LengthLimitingTextInputFormatter(10),
+                        ],
+                        onChanged: (_) => setState(() {}),
+                        decoration:
+                            const InputDecoration(labelText: 'CANTIDAD'))),
+                const SizedBox(width: 10),
+                Expanded(
+                    child: TextFormField(
+                        controller: _unit,
+                        inputFormatters: [
+                          AppInputFormatters.text,
+                          LengthLimitingTextInputFormatter(12),
+                        ],
+                        decoration:
+                            const InputDecoration(labelText: 'UNIDAD'))),
+              ]),
+              const SizedBox(height: 12),
+              TextFormField(
+                  controller: _unitPrice,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [
+                    LengthLimitingTextInputFormatter(15),
+                    AppInputFormatters.currency,
+                  ],
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                      labelText: 'VALOR UNITARIO',
+                      prefixText: '\$ ',
+                      helperText: 'Valor del ítem: ${formatCop(_value)}')),
+              const SizedBox(height: 12),
+              TextFormField(
+                  controller: _observation,
+                  inputFormatters: [
+                    AppInputFormatters.text,
+                    LengthLimitingTextInputFormatter(200),
+                  ],
+                  decoration:
+                      const InputDecoration(labelText: 'OBSERVACIÓN')),
+              const SizedBox(height: 12),
+              TextFormField(
+                  controller: _weight,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: [AppInputFormatters.decimal()],
+                  decoration: const InputDecoration(
+                      labelText: 'PESO EN EL OBJETIVO',
+                      suffixText: '%',
+                      helperText: 'Vacío: automático según el valor.'),
+                  validator: _weightValidator),
+            ])),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancelar')),
+          FilledButton(
+              onPressed: () {
+                if (!_form.currentState!.validate()) return;
+                final weight = parseDecimal(_weight.text);
+                Navigator.of(context).pop(widget.item.copyWith(
+                  description: _description.text.trim(),
+                  quantity: parseDecimal(_quantity.text) ?? 0,
+                  unit: _unit.text.trim(),
+                  unitPrice: parseCurrency(_unitPrice.text) ?? 0,
+                  observation: _observation.text.trim(),
+                  weight: () => weight,
+                ));
+              },
+              child: const Text('Guardar')),
+        ],
+      );
 }
 
 /// Importa el Excel del cotizador en una obra existente (solo Admin).
@@ -547,7 +912,9 @@ class _ProjectQuoteImportPageState
                           style: const TextStyle(
                               color: AppColors.muted, fontSize: 12))),
                 FilledButton(
-                    onPressed: _saving || quote.includedItemCount == 0
+                    onPressed: _saving ||
+                            quote.includedItemCount == 0 ||
+                            quote.validateWeights() != null
                         ? null
                         : () => _import(project, objectives.length),
                     child: Text(_saving

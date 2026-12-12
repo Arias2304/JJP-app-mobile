@@ -56,8 +56,8 @@ class FirestoreProjectActivityRepository implements ProjectActivityRepository {
   ProjectTimelineRepository get _timeline => FirestoreProjectTimelineRepository(_firestore);
   bool _canManage(UserProfile actor, Project project) =>
       actor.role == UserRole.admin ||
-      (actor.role == UserRole.manager && project.managerId == actor.uid) ||
-      (actor.role == UserRole.supervisor && project.supervisorId == actor.uid);
+      (actor.role == UserRole.manager && project.isManagedBy(actor.uid)) ||
+      (actor.role == UserRole.supervisor && project.isSupervisedBy(actor.uid));
   void _allowed(UserProfile actor, Project project) {
     if (!_canManage(actor, project))
       throw StateError(

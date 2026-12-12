@@ -46,6 +46,8 @@ class FirestoreCalendarRepository implements CalendarRepository {
           _taskQueries(actor, accessibleProjectIds, field, start, end).map(
               (query) => query.snapshots().map((snapshot) => snapshot.docs
                   .map(ProjectTask.fromFirestore)
+                  // Tareas que el Admin ocultó a este rol.
+                  .where((task) => task.visibleTo(actor.role?.value))
                   .map(CalendarItem.fromProjectTask)
                   .toList())));
     }

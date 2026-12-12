@@ -55,6 +55,8 @@ class FirestoreTaskRepository implements TaskRepository {
       NotificationService(FirestoreNotificationRepository(_firestore));
   CollectionReference<Map<String, dynamic>> get _tasks =>
       _firestore.collection('tasks');
+  CollectionReference<Map<String, dynamic>> get _payments =>
+      _firestore.collection('task_payments');
   CollectionReference<Map<String, dynamic>> get _workerTaskViews =>
       _firestore.collection('worker_task_views');
   CollectionReference<Map<String, dynamic>> get _projects =>
@@ -66,8 +68,8 @@ class FirestoreTaskRepository implements TaskRepository {
   ProjectTimelineRepository get _timeline => FirestoreProjectTimelineRepository(_firestore);
   bool _canManage(UserProfile actor, Project project) =>
       actor.role == UserRole.admin ||
-      (actor.role == UserRole.manager && project.managerId == actor.uid) ||
-      (actor.role == UserRole.supervisor && project.supervisorId == actor.uid);
+      (actor.role == UserRole.manager && project.isManagedBy(actor.uid)) ||
+      (actor.role == UserRole.supervisor && project.isSupervisedBy(actor.uid));
 
   @override
   Future<void> validateTaskHierarchy({
@@ -201,6 +203,7 @@ class FirestoreTaskRepository implements TaskRepository {
       throw ArgumentError(
           'Solo puedes asignar trabajadores activos de la obra.');
     await _validateWorkers(project.id, draft.assignedUserIds, actor);
+    _validateAdminOnly(draft, actor);
     final taskRef = _tasks.doc();
     await _firestore.runTransaction((transaction) async {
       final projectDoc = await transaction.get(_projects.doc(project.id));
@@ -244,10 +247,17 @@ class FirestoreTaskRepository implements TaskRepository {
         if (draft.weight != null) 'weight': draft.weight,
         // task_objectives is legacy. New tasks do not create it.
         'objectivesCount': 0,
+        if (actor.role == UserRole.admin) ...{
+          'hiddenFromManagers': draft.hiddenFromManagers,
+          'hiddenFromSupervisors': draft.hiddenFromSupervisors,
+        },
         'createdBy': actor.uid,
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp()
       });
+      if (actor.role == UserRole.admin && draft.workerPayAmount != null)
+        transaction.set(_payments.doc(taskRef.id),
+            _paymentData(project.id, taskRef.id, draft, actor));
       transaction.update(_projects.doc(project.id), {
         'totalTasks': total + 1,
         'progressPercentage':
@@ -255,29 +265,61 @@ class FirestoreTaskRepository implements TaskRepository {
         'updatedAt': FieldValue.serverTimestamp()
       });
     });
+    // La tarea ya quedó creada: avisos y bitácora no deben convertir la
+    // creación en un error para el usuario.
     // One document per recipient: assigning several workers intentionally
     // produces one notification for each of them.
     for (final workerId in draft.assignedUserIds.toSet()) {
-      await _notifications.notifyTaskAssigned(
+      await _safely(_notifications.notifyTaskAssigned(
         workerId: workerId,
         taskId: taskRef.id,
         projectId: project.id,
         taskTitle: draft.title.trim(),
-      );
+      ));
     }
-    await _timeline.recordEvent(ProjectTimelineEventDraft(
+    await _safely(_timeline.recordEvent(ProjectTimelineEventDraft(
       projectId: project.id, type: ProjectTimelineEventType.taskCreated,
       title: 'Tarea creada', description: '${actor.fullName} creó la tarea ${draft.title.trim()}.',
       entityType: TimelineEntityType.task, entityId: taskRef.id,
       metadata: {'taskTitle': draft.title.trim()},
-    ), actor);
-    await _timeline.recordEvent(ProjectTimelineEventDraft(
+    ), actor));
+    await _safely(_timeline.recordEvent(ProjectTimelineEventDraft(
       projectId: project.id, type: ProjectTimelineEventType.taskAssigned,
       title: 'Tarea asignada', description: '${draft.title.trim()} fue asignada a ${draft.assignedUserIds.length} trabajador(es).',
       entityType: TimelineEntityType.task, entityId: taskRef.id,
       metadata: {'taskTitle': draft.title.trim(), 'workerIds': draft.assignedUserIds},
-    ), actor);
+    ), actor));
   }
+
+  Future<void> _safely(Future<void> action) async {
+    try {
+      await action;
+    } catch (_) {}
+  }
+
+  /// Visibilidad por rol y pago al trabajador solo los define el Admin.
+  void _validateAdminOnly(TaskDraft draft, UserProfile actor) {
+    if (actor.role == UserRole.admin) {
+      if (draft.workerPayAmount != null && draft.workerPayAmount! < 0)
+        throw ArgumentError('El pago al trabajador no puede ser negativo.');
+      return;
+    }
+    if (draft.hiddenFromManagers || draft.hiddenFromSupervisors)
+      throw StateError('Solo el administrador decide quién ve cada tarea.');
+    if (draft.workerPayAmount != null)
+      throw StateError('Solo el administrador registra el pago al trabajador.');
+  }
+
+  Map<String, dynamic> _paymentData(String projectId, String taskId,
+          TaskDraft draft, UserProfile actor) =>
+      {
+        'projectId': projectId,
+        'taskId': taskId,
+        'activityId': draft.activityId,
+        'workerPayAmount': draft.workerPayAmount,
+        'updatedBy': actor.uid,
+        'updatedAt': FieldValue.serverTimestamp(),
+      };
 
   @override
   Future<void> updateStatus(
@@ -381,6 +423,7 @@ class FirestoreTaskRepository implements TaskRepository {
       throw StateError('Un supervisor no puede configurar pesos.');
     }
     await _validateWorkers(project.id, draft.assignedUserIds, actor);
+    _validateAdminOnly(draft, actor);
     if (task.activityId != null &&
         (task.objectiveId == null || task.activityId!.isEmpty)) {
       throw StateError('La tarea tiene una relación jerárquica inválida.');
@@ -398,18 +441,37 @@ class FirestoreTaskRepository implements TaskRepository {
           ? null
           : Timestamp.fromDate(draft.scheduledEnd!),
       if (draft.weight != null) 'weight': draft.weight,
+      if (actor.role == UserRole.admin) ...{
+        'hiddenFromManagers': draft.hiddenFromManagers,
+        'hiddenFromSupervisors': draft.hiddenFromSupervisors,
+      },
       'updatedAt': FieldValue.serverTimestamp(),
     });
+    if (actor.role == UserRole.admin) {
+      final payment = _payments.doc(task.id);
+      await (draft.workerPayAmount == null
+          ? payment.delete()
+          : payment.set(_paymentData(project.id, task.id,
+              TaskDraft(
+                  title: draft.title,
+                  description: draft.description,
+                  assignedUserIds: draft.assignedUserIds,
+                  priority: draft.priority,
+                  dueDate: draft.dueDate,
+                  activityId: task.activityId,
+                  workerPayAmount: draft.workerPayAmount),
+              actor)));
+    }
     final assignmentChanged = task.assignedUserIds.toSet().difference(draft.assignedUserIds.toSet()).isNotEmpty ||
         draft.assignedUserIds.toSet().difference(task.assignedUserIds.toSet()).isNotEmpty;
-    await _timeline.recordEvent(ProjectTimelineEventDraft(
+    await _safely(_timeline.recordEvent(ProjectTimelineEventDraft(
       projectId: project.id,
       type: assignmentChanged ? ProjectTimelineEventType.taskAssigned : ProjectTimelineEventType.taskUpdated,
       title: assignmentChanged ? 'Asignación de tarea actualizada' : 'Tarea actualizada',
       description: '${actor.fullName} actualizó la tarea ${draft.title.trim()}.',
       entityType: TimelineEntityType.task, entityId: task.id,
       metadata: {'taskTitle': draft.title.trim()},
-    ), actor);
+    ), actor));
   }
 }
 

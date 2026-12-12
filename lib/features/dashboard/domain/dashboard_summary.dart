@@ -90,7 +90,7 @@ List<DashboardAttention> dashboardAttention(DashboardSummary summary) {
   for (final project in summary.activeProjects) {
     final overdue = summary.overdueTasks.where((task) => task.projectId == project.id).length;
     final pending = summary.pendingReports.where((report) => report.projectId == project.id).length;
-    if (overdue > 0 || pending > 0 || project.managerId.isEmpty) {
+    if (overdue > 0 || pending > 0 || project.managers.isEmpty) {
       final message = overdue > 0
           ? '$overdue tarea${overdue == 1 ? '' : 's'} vencida${overdue == 1 ? '' : 's'}'
           : pending > 0

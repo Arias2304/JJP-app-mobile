@@ -11,6 +11,15 @@ import '../../projects/presentation/project_providers.dart';
 import '../data/dashboard_repository.dart';
 import '../domain/dashboard_summary.dart';
 
+/// Admin consulta las tareas de todas las obras: se descartan las de obras
+/// eliminadas (borrado lógico), que ya no aparecen en ninguna lista y
+/// dejaban contadores como "Tareas vencidas" sin nada que mostrar.
+Set<String>? activeProjectIdsForAdmin(Ref ref, UserProfile actor) {
+  if (actor.role != UserRole.admin) return null;
+  final projects = ref.watch(projectsProvider).valueOrNull;
+  return projects?.map((project) => project.id).toSet();
+}
+
 final dashboardTasksProvider =
     StreamProvider.autoDispose<List<ProjectTask>>((ref) {
   final actor = ref.watch(currentUserProvider);
@@ -20,7 +29,11 @@ final dashboardTasksProvider =
       : (ref.watch(projectsProvider).valueOrNull ?? const [])
           .map((project) => project.id)
           .toList();
-  return ref.watch(dashboardRepositoryProvider).watchTasks(actor, projectIds);
+  final active = activeProjectIdsForAdmin(ref, actor);
+  return ref.watch(dashboardRepositoryProvider).watchTasks(actor, projectIds).map(
+      (tasks) => active == null
+          ? tasks
+          : tasks.where((task) => active.contains(task.projectId)).toList());
 });
 
 final dashboardRecentReportsProvider =
@@ -45,8 +58,13 @@ final dashboardPendingReportsProvider =
     return Stream.value(const []);
   }
   final projects = ref.watch(projectsProvider).valueOrNull ?? const [];
-  return ref.watch(dashboardRepositoryProvider).watchPendingReports(
-      actor, projects.map((project) => project.id).toList());
+  final active = activeProjectIdsForAdmin(ref, actor);
+  return ref
+      .watch(dashboardRepositoryProvider)
+      .watchPendingReports(actor, projects.map((project) => project.id).toList())
+      .map((reports) => active == null
+          ? reports
+          : reports.where((r) => active.contains(r.projectId)).toList());
 });
 
 final dashboardTimelineProvider =

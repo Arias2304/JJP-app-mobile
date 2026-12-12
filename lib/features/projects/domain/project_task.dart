@@ -2,6 +2,10 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'task_objective.dart';
 
+/// Valor de `UserRole.value` ('manager', 'supervisor'...). Se usa texto para
+/// no acoplar el modelo de tarea al de usuarios.
+typedef UserRoleName = String;
+
 enum TaskPriority { high, medium, low }
 
 enum TaskStatus { pending, inProgress, completed, cancelled }
@@ -62,7 +66,9 @@ class ProjectTask {
       this.projectName,
       this.projectNumber,
       this.objectiveTitle,
-      this.activityTitle});
+      this.activityTitle,
+      this.hiddenFromManagers = false,
+      this.hiddenFromSupervisors = false});
   final String id, projectId, title, description, createdBy;
 
   /// Null only for tasks created before HU 3.6.1.
@@ -82,6 +88,18 @@ class ProjectTask {
   /// Present only in the worker-safe task projection.
   final String? projectName, projectNumber, objectiveTitle, activityTitle;
   bool get isActive => status != TaskStatus.cancelled;
+
+  /// Visibilidad que decide el Admin por tarea. Por defecto la ven todos los
+  /// gestores y supervisores de la obra.
+  final bool hiddenFromManagers, hiddenFromSupervisors;
+
+  /// Si [role] ve la tarea. Admin siempre; el trabajador ve las suyas por su
+  /// propia proyección.
+  bool visibleTo(UserRoleName? role) => switch (role) {
+        'manager' => !hiddenFromManagers,
+        'supervisor' => !hiddenFromSupervisors,
+        _ => true,
+      };
 
   factory ProjectTask.fromFirestore(
       DocumentSnapshot<Map<String, dynamic>> doc) {
@@ -114,6 +132,8 @@ class ProjectTask {
         projectNumber: data['projectNumber'] as String?,
         objectiveTitle: data['objectiveTitle'] as String?,
         activityTitle: data['activityTitle'] as String?,
+        hiddenFromManagers: data['hiddenFromManagers'] as bool? ?? false,
+        hiddenFromSupervisors: data['hiddenFromSupervisors'] as bool? ?? false,
         createdAt: data['createdAt'] as Timestamp?,
         updatedAt: data['updatedAt'] as Timestamp?);
   }
@@ -153,8 +173,18 @@ class TaskDraft {
       this.objectives = const [],
       this.objectiveId,
       this.activityId,
-      this.weight});
+      this.weight,
+      this.hiddenFromManagers = false,
+      this.hiddenFromSupervisors = false,
+      this.workerPayAmount});
   final String title, description;
+  /// Solo Admin puede ocultar una tarea a gestores o supervisores.
+  final bool hiddenFromManagers, hiddenFromSupervisors;
+
+  /// Valor que se le paga al trabajador por la tarea (opcional, solo Admin).
+  /// Se guarda aparte, en `task_payments`, porque Gestor y Supervisor leen
+  /// las tareas.
+  final num? workerPayAmount;
   final List<String> assignedUserIds;
   final TaskPriority priority;
   final DateTime dueDate;

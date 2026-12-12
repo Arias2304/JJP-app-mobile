@@ -3,6 +3,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/utils/stream_utils.dart';
 import '../../users/domain/user_profile.dart';
 import '../domain/project.dart';
 import '../domain/project_member.dart';
@@ -24,16 +25,29 @@ class ProjectDraft {
       required this.estimatedEndDate,
       this.managerId = '',
       this.supervisorId = '',
+      this.managerIds = const [],
+      this.supervisorIds = const [],
       this.clientIds = const [],
       this.workerIds = const [],
       this.budgetAmount,
       required this.initialTasks,
       this.initialObjective,
       this.initialActivity,
-      this.structureFromQuote = false});
+      this.structureFromQuote = false,
+      this.executionBusinessDays});
+  /// Días hábiles de ejecución con los que se calculó [estimatedEndDate].
+  final int? executionBusinessDays;
   final String projectNumber, name, complexName, address, city, managerId, supervisorId;
   final DateTime startDate, estimatedEndDate;
   final List<String> clientIds, workerIds;
+
+  /// Gestores y supervisores adicionales. [managers] y [supervisors] unen el
+  /// principal (managerId/supervisorId) con estas listas.
+  final List<String> managerIds, supervisorIds;
+  List<String> get managers =>
+      {if (managerId.isNotEmpty) managerId, ...managerIds}.toList();
+  List<String> get supervisors =>
+      {if (supervisorId.isNotEmpty) supervisorId, ...supervisorIds}.toList();
   /// Kept only to read/write explicitly preserved legacy data.
   final num? budgetAmount;
   final List<TaskDraft> initialTasks;
@@ -53,9 +67,11 @@ class ProjectDraft {
       return 'El número de obra solo puede contener dígitos.';
     if (estimatedEndDate.isBefore(startDate))
       return 'La fecha estimada no puede ser anterior al inicio.';
+    if (executionBusinessDays != null && executionBusinessDays! <= 0)
+      return 'Los días hábiles de ejecución deben ser mayores que cero.';
     // Solo el gestor es obligatorio al crear: supervisor, clientes y
     // trabajadores se asignan después desde "Gestionar equipo".
-    if (managerId.isEmpty) return 'Debes seleccionar un gestor.';
+    if (managers.isEmpty) return 'Debes seleccionar al menos un gestor.';
     if (budgetAmount != null && budgetAmount! < 0)
       return 'El presupuesto debe ser mayor o igual a cero.';
     if (structureFromQuote) {
@@ -102,8 +118,8 @@ abstract interface class ProjectRepository {
   Future<void> restore(Project project, UserProfile actor);
   Future<void> setMembers(
       {required Project project,
-      required String managerId,
-      required String supervisorId,
+      required List<String> managerIds,
+      required List<String> supervisorIds,
       required List<String> clientIds,
       required List<String> workerIds,
       required UserProfile actor});
@@ -158,19 +174,33 @@ class FirestoreProjectRepository implements ProjectRepository {
           .snapshots()
           .map(_active);
     if (user.role == UserRole.supervisor)
-      return _projects
-          .where('supervisorId', isEqualTo: user.uid)
-          .snapshots()
-          .map(_active);
+      return _mergedByPerson('supervisorId', 'supervisorIds', user.uid);
     if (user.role == UserRole.manager)
-      return _projects
-          .where('managerId', isEqualTo: user.uid)
-          .snapshots()
-          .map(_active);
+      return _mergedByPerson('managerId', 'managerIds', user.uid);
     // Workers deliberately cannot read /projects because it contains
     // administrative progress. Their execution screens use worker_task_views
     // instead, which embed only a safe project label.
     return Stream.value(const <Project>[]);
+  }
+
+  /// Obras donde [uid] es el principal (campo antiguo) o está en la lista de
+  /// responsables. Se unen las dos consultas sin duplicados.
+  Stream<List<Project>> _mergedByPerson(
+      String singleField, String listField, String uid) {
+    final legacy =
+        _projects.where(singleField, isEqualTo: uid).snapshots().map(_active);
+    final listed = _projects
+        .where(listField, arrayContains: uid)
+        .snapshots()
+        .map(_active);
+    return combineLatestLists([legacy, listed]).map((projects) {
+      final byId = <String, Project>{
+        for (final project in projects) project.id: project,
+      };
+      return byId.values.toList()
+        ..sort((a, b) => (b.updatedAt?.millisecondsSinceEpoch ?? 0)
+            .compareTo(a.updatedAt?.millisecondsSinceEpoch ?? 0));
+    });
   }
 
   @override
@@ -234,8 +264,8 @@ class FirestoreProjectRepository implements ProjectRepository {
 
   Future<void> _validatePeople(ProjectDraft draft) async {
     final pairs = <String, UserRole>{
-      draft.managerId: UserRole.manager,
-      if (draft.supervisorId.isNotEmpty) draft.supervisorId: UserRole.supervisor,
+      for (final id in draft.managers) id: UserRole.manager,
+      for (final id in draft.supervisors) id: UserRole.supervisor,
     };
     for (final id in draft.clientIds) {
       pairs[id] = UserRole.client;
@@ -278,8 +308,10 @@ class FirestoreProjectRepository implements ProjectRepository {
         city: draft.city.trim(),
         startDate: draft.startDate,
         estimatedEndDate: draft.estimatedEndDate,
-        managerId: draft.managerId,
-        supervisorId: draft.supervisorId,
+        managerId: draft.managers.first,
+        supervisorId: draft.supervisors.firstOrNull ?? '',
+        managerIds: draft.managers,
+        supervisorIds: draft.supervisors,
         clientIds: draft.clientIds,
         status: ProjectStatus.started,
         budgetAmount: draft.budgetAmount,
@@ -287,7 +319,8 @@ class FirestoreProjectRepository implements ProjectRepository {
         totalTasks: draft.initialTasks.length,
         completedTasks: 0,
         progressPercentage: 0,
-        createdBy: actor.uid);
+        createdBy: actor.uid,
+        executionBusinessDays: draft.executionBusinessDays);
     final batch = _firestore.batch();
     batch.set(projectRef, {
       ...project.toFirestore(),
@@ -306,9 +339,12 @@ class FirestoreProjectRepository implements ProjectRepository {
           'assignedAt': FieldValue.serverTimestamp(),
           'assignedBy': actor.uid
         });
-    member(draft.managerId, ProjectMemberRole.manager);
-    if (draft.supervisorId.isNotEmpty)
-      member(draft.supervisorId, ProjectMemberRole.supervisor);
+    for (final id in draft.managers) {
+      member(id, ProjectMemberRole.manager);
+    }
+    for (final id in draft.supervisors) {
+      member(id, ProjectMemberRole.supervisor);
+    }
     for (final id in draft.clientIds) {
       member(id, ProjectMemberRole.client);
     }
@@ -442,6 +478,8 @@ class FirestoreProjectRepository implements ProjectRepository {
         estimatedEndDate: end,
         managerId: changes['managerId'] as String? ?? project.managerId,
         supervisorId: changes['supervisorId'] as String? ?? project.supervisorId,
+        managerIds: project.managerIds,
+        supervisorIds: project.supervisorIds,
         clientIds: project.clientIds,
         status: ProjectStatusX.fromValue(changes['status'] ?? project.status.value),
         totalTasks: project.totalTasks,
@@ -466,38 +504,40 @@ class FirestoreProjectRepository implements ProjectRepository {
   @override
   Future<void> setMembers(
       {required Project project,
-      required String managerId,
-      required String supervisorId,
+      required List<String> managerIds,
+      required List<String> supervisorIds,
       required List<String> clientIds,
       required List<String> workerIds,
       required UserProfile actor}) async {
     final allowed = actor.role == UserRole.admin ||
         (actor.role == UserRole.supervisor &&
-            project.supervisorId == actor.uid);
+            project.isSupervisedBy(actor.uid));
     if (!allowed)
       throw StateError('No tienes permiso para gestionar el equipo.');
-    if (actor.role != UserRole.admin && managerId != project.managerId)
-      throw StateError('Un supervisor no puede cambiar el gestor de la obra.');
-    if (actor.role != UserRole.admin && supervisorId != project.supervisorId)
+    if (actor.role != UserRole.admin &&
+        !_sameIds(managerIds, project.managers))
+      throw StateError('Un supervisor no puede cambiar los gestores de la obra.');
+    if (actor.role != UserRole.admin &&
+        !_sameIds(supervisorIds, project.supervisors))
       throw StateError(
-          'Un supervisor no puede cambiar al supervisor de la obra.');
+          'Un supervisor no puede cambiar los supervisores de la obra.');
     if (actor.role != UserRole.admin && !_sameIds(clientIds, project.clientIds))
       throw StateError(
           'Un supervisor no puede cambiar los clientes de la obra.');
     // Solo el gestor es obligatorio: el resto del equipo puede asignarse por
     // etapas después de crear la obra.
-    if (managerId.isEmpty)
-      throw ArgumentError('La obra debe conservar un gestor.');
+    if (managerIds.isEmpty)
+      throw ArgumentError('La obra debe conservar al menos un gestor.');
     // Validate people independently; task validation is intentionally not used here.
     await _validateMembershipPeople(
-        managerId, supervisorId, clientIds, workerIds, actor);
+        managerIds, supervisorIds, clientIds, workerIds, actor);
     final current = await _members
         .where('projectId', isEqualTo: project.id)
         .where('isActive', isEqualTo: true)
         .get();
     final desired = <String, ProjectMemberRole>{
-      managerId: ProjectMemberRole.manager,
-      if (supervisorId.isNotEmpty) supervisorId: ProjectMemberRole.supervisor,
+      for (final id in managerIds) id: ProjectMemberRole.manager,
+      for (final id in supervisorIds) id: ProjectMemberRole.supervisor,
       for (final id in clientIds) id: ProjectMemberRole.client,
       for (final id in workerIds) id: ProjectMemberRole.worker
     };
@@ -550,8 +590,10 @@ class FirestoreProjectRepository implements ProjectRepository {
     }
     if (actor.role == UserRole.admin) {
       batch.update(_projects.doc(project.id), {
-        'supervisorId': supervisorId,
-        'managerId': managerId,
+        'supervisorId': supervisorIds.firstOrNull ?? '',
+        'managerId': managerIds.first,
+        'supervisorIds': supervisorIds,
+        'managerIds': managerIds,
         'clientIds': clientIds,
         'updatedAt': FieldValue.serverTimestamp()
       });
@@ -571,11 +613,15 @@ class FirestoreProjectRepository implements ProjectRepository {
     }
   }
 
-  Future<void> _validateMembershipPeople(String managerId, String supervisorId,
-      List<String> clientIds, List<String> workerIds, UserProfile actor) async {
+  Future<void> _validateMembershipPeople(
+      List<String> managerIds,
+      List<String> supervisorIds,
+      List<String> clientIds,
+      List<String> workerIds,
+      UserProfile actor) async {
     final people = <String, UserRole>{
-      managerId: UserRole.manager,
-      if (supervisorId.isNotEmpty) supervisorId: UserRole.supervisor,
+      for (final id in managerIds) id: UserRole.manager,
+      for (final id in supervisorIds) id: UserRole.supervisor,
       for (final id in clientIds) id: UserRole.client,
       for (final id in workerIds) id: UserRole.worker
     };

@@ -14,11 +14,33 @@ import '../../users/domain/user_profile.dart';
 import '../domain/calendar_item.dart';
 import 'calendar_providers.dart';
 
-class CalendarPage extends ConsumerWidget {
-  const CalendarPage({super.key});
+class CalendarPage extends ConsumerStatefulWidget {
+  const CalendarPage({this.initialDeadline, super.key});
+
+  /// Filtro de vencimiento con el que se abre (por ejemplo, "Vencidas" desde
+  /// el inicio). Muestra la lista de pendientes, que incluye fechas pasadas.
+  final CalendarDeadlineFilter? initialDeadline;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<CalendarPage> createState() => _CalendarPageState();
+}
+
+class _CalendarPageState extends ConsumerState<CalendarPage> {
+  @override
+  void initState() {
+    super.initState();
+    final deadline = widget.initialDeadline;
+    if (deadline != null && deadline != CalendarDeadlineFilter.all) {
+      ref.read(calendarViewModeProvider.notifier).state = CalendarViewMode.list;
+      ref.read(calendarListRangeProvider.notifier).state =
+          CalendarListRange.deadlines;
+      ref.read(calendarFiltersProvider.notifier).state =
+          CalendarFilters(deadline: deadline);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final mode = ref.watch(calendarViewModeProvider);
     final items = ref.watch(calendarItemsProvider);
     final filters = ref.watch(calendarFiltersProvider);

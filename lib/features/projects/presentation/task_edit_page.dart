@@ -9,7 +9,9 @@ import '../../users/domain/user_profile.dart';
 import '../domain/project_member.dart';
 import '../domain/project_policy.dart';
 import '../domain/project_task.dart';
+import '../../../shared/widgets/input_formatters.dart';
 import 'project_providers.dart';
+import 'task_admin_options.dart';
 
 class TaskEditPage extends ConsumerStatefulWidget {
   const TaskEditPage(
@@ -29,11 +31,13 @@ class _TaskEditPageState extends ConsumerState<TaskEditPage> {
   DateTime? _scheduledEnd;
   TaskPriority _priority = TaskPriority.medium;
   bool _loaded = false;
+  TaskAdminOptionsValue? _adminOptions;
 
   @override
   void dispose() {
     _title.dispose();
     _description.dispose();
+    _adminOptions?.dispose();
     super.dispose();
   }
 
@@ -46,7 +50,12 @@ class _TaskEditPageState extends ConsumerState<TaskEditPage> {
         ref.watch(projectMembersProvider(widget.projectId)).valueOrNull ?? [];
     final workers =
         ref.watch(activeUsersProvider(UserRole.worker)).valueOrNull ?? [];
-    if (project == null || task == null || actor == null)
+    final isAdmin = actor?.role == UserRole.admin;
+    final payment = isAdmin ? ref.watch(taskPaymentProvider(widget.taskId)) : null;
+    if (project == null ||
+        task == null ||
+        actor == null ||
+        (payment?.isLoading ?? false))
       return const Scaffold(body: AppLoader());
     if (!ProjectPolicy.canManageTasks(actor, project))
       return const Scaffold(
@@ -61,6 +70,13 @@ class _TaskEditPageState extends ConsumerState<TaskEditPage> {
       _scheduledStart = task.scheduledStart?.toDate();
       _scheduledEnd = task.scheduledEnd?.toDate();
       _priority = task.priority;
+      if (isAdmin) {
+        final amount = payment?.valueOrNull?.amount;
+        _adminOptions = TaskAdminOptionsValue(
+            visibleToManagers: !task.hiddenFromManagers,
+            visibleToSupervisors: !task.hiddenFromSupervisors,
+            payText: amount == null ? '' : formatThousands(amount));
+      }
     }
     final selectable = workers
         .where((user) => members.any((member) =>
@@ -127,6 +143,9 @@ class _TaskEditPageState extends ConsumerState<TaskEditPage> {
                 padding: EdgeInsets.only(top: 8),
                 child: Text('Selecciona al menos un trabajador.',
                     style: TextStyle(color: AppColors.danger))),
+          if (_adminOptions != null)
+            TaskAdminOptions(
+                value: _adminOptions!, onChanged: () => setState(() {})),
           if (action.hasError)
             Padding(
                 padding: const EdgeInsets.only(top: 12),
@@ -152,9 +171,17 @@ class _TaskEditPageState extends ConsumerState<TaskEditPage> {
                                 dueDate: _due,
                                 scheduledStart: _scheduledStart,
                                 scheduledEnd: _scheduledEnd,
-                                objectives: const []),
+                                objectives: const [],
+                                hiddenFromManagers:
+                                    !(_adminOptions?.visibleToManagers ?? true),
+                                hiddenFromSupervisors: !(_adminOptions
+                                        ?.visibleToSupervisors ??
+                                    true),
+                                workerPayAmount: _adminOptions?.payAmount),
                             selectable.map((worker) => worker.uid).toList());
                     if (!context.mounted || !ok) return;
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                        content: Text('Cambios de la tarea guardados.')));
                     Navigator.of(context).pop();
                   },
             child: Text(action.isLoading ? 'Guardando...' : 'Guardar cambios'),
