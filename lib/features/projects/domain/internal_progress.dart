@@ -47,6 +47,37 @@ abstract final class InternalProgressCalculation {
       weightedProgress(objectives.map(
           (objective) => (weight: objective.weight, progress: objective.progressPercentage)));
 
+  /// Avance que se muestra en pantalla: ponderado si los pesos de los
+  /// elementos suman 100; si faltan pesos, promedio simple de los elementos
+  /// creados (para que una obra sin pesos no se quede en 0 %).
+  static num displayProgress(Iterable<({num? weight, num progress})> values) {
+    final items = values.toList();
+    if (items.isEmpty) return 0;
+    if (validateWeights(items.map((item) => item.weight)).isComplete) {
+      return weightedProgress(items);
+    }
+    return items.fold<num>(
+            0, (sum, item) => sum + item.progress.clamp(0, 100)) /
+        items.length;
+  }
+
+  /// Avance de una actividad según sus tareas (sin las canceladas).
+  static num activityDisplayProgress(
+      ProjectActivity activity, Iterable<ProjectTask> tasks) {
+    final active =
+        tasks.where((task) => task.status != TaskStatus.cancelled).toList();
+    if (active.isEmpty) return activity.progressPercentage;
+    if (validateWeights(active.map((task) => task.weight)).isComplete) {
+      return activity.progressPercentage;
+    }
+    return displayProgress(active.map((task) => (
+          weight: task.weight,
+          progress: task.status == TaskStatus.completed
+              ? 100
+              : task.progressPercentage
+        )));
+  }
+
   static TaskStatus taskStatus(num progress) => progress >= 100
       ? TaskStatus.completed
       : progress > 0

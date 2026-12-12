@@ -9,8 +9,32 @@ import '../domain/project_timeline_event.dart';
 import '../data/project_timeline_repository.dart';
 import 'project_timeline_providers.dart';
 
-class ProjectTimelineSection extends ConsumerWidget {
+/// Historial de la obra, plegado por defecto (QA 2026-12-12). Los eventos
+/// solo se consultan cuando se despliega.
+class ProjectTimelineSection extends StatelessWidget {
   const ProjectTimelineSection({required this.projectId, super.key});
+  final String projectId;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+      padding: const EdgeInsets.only(top: 20),
+      child: AppCard(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 12),
+              shape: const Border(),
+              collapsedShape: const Border(),
+              leading: const Icon(Icons.history),
+              title: Text('Historial',
+                  style: Theme.of(context).textTheme.titleMedium),
+              subtitle: const Text('Toca para ver los eventos de la obra',
+                  style: TextStyle(fontSize: 11, color: AppColors.muted)),
+              children: [_TimelineBody(projectId: projectId)])));
+}
+
+class _TimelineBody extends ConsumerWidget {
+  const _TimelineBody({required this.projectId});
   final String projectId;
 
   @override
@@ -19,9 +43,6 @@ class ProjectTimelineSection extends ConsumerWidget {
     final events = ref.watch(projectTimelineProvider(projectId));
     final extra = ref.watch(timelineExtraEventsProvider(projectId));
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const SizedBox(height: 20),
-      Text('Historial', style: Theme.of(context).textTheme.titleMedium),
-      const SizedBox(height: 6),
       SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(
         children: TimelineFilter.values.map((item) => Padding(
           padding: const EdgeInsets.only(right: 6),

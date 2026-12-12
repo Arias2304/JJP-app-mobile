@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/app_colors.dart';
+import '../../../core/errors/app_error_mapper.dart';
 import '../../../shared/widgets/app_loader.dart';
 import '../../users/domain/user_profile.dart';
 import '../domain/project_member.dart';
@@ -138,25 +139,26 @@ class _TaskEditPageState extends ConsumerState<TaskEditPage> {
                                 : _assigned.remove(worker.uid);
                           })))
                   .toList()),
-          if (_assigned.isEmpty)
+          if (selectable.isEmpty)
             const Padding(
                 padding: EdgeInsets.only(top: 8),
-                child: Text('Selecciona al menos un trabajador.',
-                    style: TextStyle(color: AppColors.danger))),
+                child: Text(
+                    'La obra aún no tiene trabajadores. Puedes asignarlos después.',
+                    style: TextStyle(color: AppColors.muted, fontSize: 12))),
           if (_adminOptions != null)
             TaskAdminOptions(
                 value: _adminOptions!, onChanged: () => setState(() {})),
           if (action.hasError)
             Padding(
                 padding: const EdgeInsets.only(top: 12),
-                child: Text('${action.error}',
+                child: Text(AppErrorMapper.message(action.error!),
                     style: const TextStyle(color: AppColors.danger))),
           const SizedBox(height: 20),
           FilledButton(
             onPressed: action.isLoading
                 ? null
                 : () async {
-                    if (!_form.currentState!.validate() || _assigned.isEmpty)
+                    if (!_form.currentState!.validate())
                       return;
                     final ok = await ref
                         .read(projectActionProvider.notifier)

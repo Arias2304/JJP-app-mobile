@@ -65,4 +65,47 @@ void main() {
       expect(InternalProgressCalculation.taskStatus(100), TaskStatus.completed);
     });
   });
+
+  group('avance mostrado en la obra (QA 2026-12-12)', () {
+    test('con pesos completos usa el ponderado', () {
+      expect(
+          InternalProgressCalculation.displayProgress([
+            (weight: 20, progress: 100),
+            (weight: 80, progress: 50),
+          ]),
+          60);
+    });
+    test('sin pesos usa el promedio de lo creado', () {
+      expect(
+          InternalProgressCalculation.displayProgress([
+            (weight: null, progress: 100),
+            (weight: null, progress: 0),
+          ]),
+          50);
+      expect(InternalProgressCalculation.displayProgress(const []), 0);
+    });
+    test('actividad sin pesos de tareas: terminadas cuentan 100, canceladas no',
+        () {
+      ProjectTask t(TaskStatus status, num progress) => ProjectTask(
+          id: '$status', projectId: 'p', objectiveId: 'o', activityId: 'a',
+          title: 't', description: '', assignedUserIds: const [],
+          priority: TaskPriority.medium, status: status,
+          dueDate: DateTime(2026), createdBy: 'admin',
+          progressPercentage: progress);
+      expect(
+          InternalProgressCalculation.activityDisplayProgress(
+              activity('a', 100, 0), [
+            t(TaskStatus.completed, 0),
+            t(TaskStatus.pending, 0),
+            t(TaskStatus.cancelled, 0),
+          ]),
+          50);
+    });
+    test('actividad con pesos completos usa su avance guardado', () {
+      expect(
+          InternalProgressCalculation.activityDisplayProgress(
+              activity('a', 100, 70), [task('x', 40, 100), task('y', 60, 50)]),
+          70);
+    });
+  });
 }

@@ -15,6 +15,9 @@ import '../../../shared/widgets/app_loader.dart';
 import '../../../shared/widgets/app_navigation_drawer.dart';
 import '../../users/domain/user_profile.dart';
 import '../../progress_reports/presentation/progress_report_page.dart';
+import '../../progress_reports/presentation/progress_report_providers.dart';
+import '../../progress_reports/domain/task_progress_report.dart';
+import '../domain/internal_progress.dart';
 import '../../client/presentation/client_publication_widgets.dart';
 import '../../client/presentation/client_gallery_widgets.dart';
 import '../../task_comments/presentation/task_comments_section.dart';
@@ -30,6 +33,7 @@ import '../domain/project_objective.dart';
 import '../domain/project_activity.dart';
 import 'project_providers.dart';
 import 'project_financials_page.dart';
+import 'project_progress_tree.dart';
 import '../../quotes/data/project_quote_repository.dart';
 import '../../quotes/domain/project_quote.dart';
 import '../../quotes/presentation/project_quote_pages.dart';
@@ -678,7 +682,7 @@ class _DeletedProjectBody extends ConsumerWidget {
         _InfoRow('Inicio', _date(project.startDate)),
         _InfoRow('Entrega estimada', _date(project.estimatedEndDate)),
       ])),
-      if (action.hasError) _ErrorText('${action.error}'),
+      if (action.hasError) _ErrorText(AppErrorMapper.message(action.error!)),
       const SizedBox(height: 16),
       FilledButton.icon(
           onPressed: action.isLoading
@@ -708,9 +712,15 @@ class _ProjectDetailBody extends ConsumerWidget {
     final clientReadOnly = user?.role == UserRole.client;
     final canSeeAdministrativeProgress =
         user?.role == UserRole.admin || user?.role == UserRole.manager;
+    final isManager = user?.role == UserRole.manager;
+    final isWorker = user?.role == UserRole.worker;
+    // El Gestor ve una obra simplificada (QA 2026-12-12): sin información de
+    // obra, equipo ni valores de la cotización; su sección "Cotización" es el
+    // avance por objetivo y actividad.
+    final showProjectInfo = !isManager;
     // Un trabajador solo consulta las tareas que le fueron asignadas. Esto
     // también permite que las reglas de Firestore autoricen la consulta.
-    final objectives = clientReadOnly
+    final objectives = clientReadOnly || !isWorker
         ? const AsyncData<List<ProjectObjective>>([])
         : ref.watch(projectObjectivesProvider(project.id));
     // Existing tasks without activityId stay available during the migration.
@@ -739,21 +749,11 @@ class _ProjectDetailBody extends ConsumerWidget {
             style: const TextStyle(fontWeight: FontWeight.w800)),
         Text('${project.address}, ${project.city}',
             style: const TextStyle(color: AppColors.muted)),
-        if (canSeeAdministrativeProgress) const SizedBox(height: 14),
         if (canSeeAdministrativeProgress)
-          LinearProgressIndicator(
-              value: project.progressPercentage / 100,
-              minHeight: 10,
-              borderRadius: BorderRadius.circular(8),
-              backgroundColor: AppColors.soft,
-              valueColor: const AlwaysStoppedAnimation(AppColors.accent)),
-        if (canSeeAdministrativeProgress) const SizedBox(height: 7),
-        if (canSeeAdministrativeProgress)
-          Text(
-              '${project.progressPercentage}% · ${project.completedTasks} de ${project.totalTasks} tareas completadas',
-              style: const TextStyle(fontSize: 12, color: AppColors.muted))
+          ProjectActivitiesProgressSummary(project: project),
       ])),
-      const _FormHeading('Información de obra'),
+      if (showProjectInfo) const _FormHeading('Información de obra'),
+      if (showProjectInfo)
       AppCard(
           child: Column(children: [
         _InfoRow('Inicio', _date(project.startDate)),
@@ -778,11 +778,11 @@ class _ProjectDetailBody extends ConsumerWidget {
                       .map((id) => profiles[id]?.fullName ?? id)
                       .join(', '))
       ])),
-      if (!clientReadOnly) const _FormHeading('Equipo'),
-      if (!clientReadOnly)
+      if (!clientReadOnly && showProjectInfo) const _FormHeading('Equipo'),
+      if (!clientReadOnly && showProjectInfo)
         members.when(
             loading: () => const Center(child: CircularProgressIndicator()),
-            error: (e, _) => _ErrorText('$e'),
+            error: (e, _) => _ErrorText(AppErrorMapper.message(e)),
             data: (list) => AppCard(
                 child: Column(
                     children: list
@@ -791,28 +791,23 @@ class _ProjectDetailBody extends ConsumerWidget {
                         .toList()))),
       if (canSeeAdministrativeProgress)
         ProjectFinancialsSummaryCard(projectId: project.id),
-      if (canSeeAdministrativeProgress) ProjectQuoteSection(project: project),
+      if (user?.role == UserRole.admin) ProjectQuoteSection(project: project),
+      if (!clientReadOnly && !isWorker)
+        ProjectProgressTree(
+            project: project,
+            title: isManager ? 'Cotización' : 'Objetivos y actividades'),
       if (user?.role == UserRole.admin || user?.role == UserRole.manager)
         ClientStatusPublicationCard(project: project),
       if (user?.role == UserRole.admin || user?.role == UserRole.manager)
         ClientGalleryManagementSection(project: project),
       if (user?.role == UserRole.admin || user?.role == UserRole.manager)
         ProjectTimelineSection(projectId: project.id),
-      if (!clientReadOnly)
-        Row(children: [
-          Text('Objetivos', style: Theme.of(context).textTheme.titleMedium),
-          const Spacer(),
-          if (user != null && ProjectPolicy.canCreateObjective(user))
-            TextButton.icon(
-                onPressed: () =>
-                    context.push('/projects/${project.id}/objectives/new'),
-                icon: const Icon(Icons.add),
-                label: const Text('Agregar'))
-        ]),
-      if (!clientReadOnly)
+      if (isWorker)
+        Text('Objetivos', style: Theme.of(context).textTheme.titleMedium),
+      if (isWorker)
         objectives.when(
             loading: () => const AppLoader(),
-            error: (e, _) => _ErrorText('$e'),
+            error: (e, _) => _ErrorText(AppErrorMapper.message(e)),
             data: (list) => list.isEmpty
                 ? const _EmptyState('No hay objetivos registrados.')
                 : Column(
@@ -872,12 +867,77 @@ class _ProjectDetailBody extends ConsumerWidget {
   }
 }
 
+/// Avance de la actividad: "X % · N de M tareas terminadas".
+class _ActivityProgress extends StatelessWidget {
+  const _ActivityProgress({required this.activity, required this.tasks});
+  final ProjectActivity activity;
+  final List<ProjectTask> tasks;
+  @override
+  Widget build(BuildContext context) {
+    final progress =
+        InternalProgressCalculation.activityDisplayProgress(activity, tasks);
+    final active =
+        tasks.where((task) => task.status != TaskStatus.cancelled).toList();
+    final done =
+        active.where((task) => task.status == TaskStatus.completed).length;
+    return Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          LinearProgressIndicator(
+              value: progress.clamp(0, 100) / 100,
+              minHeight: 8,
+              borderRadius: BorderRadius.circular(8),
+              backgroundColor: AppColors.soft,
+              valueColor: const AlwaysStoppedAnimation(AppColors.accent)),
+          const SizedBox(height: 6),
+          Text(
+              '${progress.clamp(0, 100).round()} % · $done de ${active.length} tareas terminadas',
+              style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+        ]));
+  }
+}
+
+/// Último avance reportado por el trabajador y en qué etapa de revisión va
+/// (supervisor, gestor, admin). Tocar la tarjeta abre todos los avances.
+class _LastReportLine extends ConsumerWidget {
+  const _LastReportLine({required this.taskId});
+  final String taskId;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final reports =
+        ref.watch(taskProgressReportsProvider(taskId)).valueOrNull ?? const [];
+    if (reports.isEmpty)
+      return const Text('Sin avances reportados',
+          style: TextStyle(fontSize: 11, color: AppColors.muted));
+    final last = reports.first;
+    final pending = reports
+        .where((report) =>
+            report.status != TaskProgressReportStatus.approved &&
+            report.status != TaskProgressReportStatus.rejected)
+        .length;
+    return Text(
+        'Último avance ${_date(last.workDate)}: ${last.status.label}'
+        '${reports.length > 1 ? ' · ${reports.length} avances' : ''}'
+        '${pending > 0 ? ' · $pending por revisar' : ''}',
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: pending > 0 ? AppColors.accent : AppColors.muted));
+  }
+}
+
 class _TaskCard extends ConsumerWidget {
   const _TaskCard(
-      {required this.project, required this.task, required this.editable});
+      {required this.project,
+      required this.task,
+      required this.editable,
+      this.showProgress = false});
   final Project project;
   final ProjectTask task;
   final bool editable;
+  final bool showProgress;
   @override
   Widget build(BuildContext context, WidgetRef ref) => Padding(
       padding: const EdgeInsets.only(top: 8),
@@ -903,7 +963,31 @@ class _TaskCard extends ConsumerWidget {
                   Text(
                       '${task.priority.label} · vence ${_date(task.dueDate)}${task.scheduledStart == null ? '' : ' · ${_dateTime(task.scheduledStart!.toDate())}${task.scheduledEnd == null ? '' : ' - ${_time(task.scheduledEnd!.toDate())}'}'} · ${task.status.label}',
                       style:
-                          const TextStyle(fontSize: 11, color: AppColors.muted))
+                          const TextStyle(fontSize: 11, color: AppColors.muted)),
+                  if (showProgress) ...[
+                    const SizedBox(height: 6),
+                    Row(children: [
+                      Expanded(
+                          child: LinearProgressIndicator(
+                              value: (task.status == TaskStatus.completed
+                                          ? 100
+                                          : task.progressPercentage)
+                                      .clamp(0, 100) /
+                                  100,
+                              minHeight: 5,
+                              borderRadius: BorderRadius.circular(8),
+                              backgroundColor: AppColors.soft,
+                              valueColor: const AlwaysStoppedAnimation(
+                                  AppColors.accent))),
+                      const SizedBox(width: 8),
+                      Text(
+                          '${(task.status == TaskStatus.completed ? 100 : task.progressPercentage).clamp(0, 100).round()} %',
+                          style: const TextStyle(
+                              fontSize: 11, fontWeight: FontWeight.w700)),
+                    ]),
+                    const SizedBox(height: 4),
+                    _LastReportLine(taskId: task.id),
+                  ],
                 ])),
             if (editable)
               PopupMenuButton<TaskStatus>(
@@ -1102,7 +1186,7 @@ class ProjectObjectivePage extends ConsumerWidget {
           ]),
           activities.when(
               loading: () => const AppLoader(),
-              error: (e, _) => _ErrorText('$e'),
+              error: (e, _) => _ErrorText(AppErrorMapper.message(e)),
               data: (items) => items.isEmpty
                   ? const _EmptyState('No hay actividades registradas.')
                   : Column(
@@ -1202,6 +1286,11 @@ class ProjectActivityPage extends ConsumerWidget {
                 ],
                 const SizedBox(height: 8),
                 _Tag(activity.status.label),
+                if (user?.role == UserRole.admin ||
+                    user?.role == UserRole.manager)
+                  _ActivityProgress(
+                      activity: activity,
+                      tasks: tasks.valueOrNull ?? const []),
               ])),
           if (user?.role == UserRole.admin) ...[
             const SizedBox(height: 12),
@@ -1220,13 +1309,16 @@ class ProjectActivityPage extends ConsumerWidget {
           ]),
           tasks.when(
               loading: () => const AppLoader(),
-              error: (e, _) => _ErrorText('$e'),
+              error: (e, _) => _ErrorText(AppErrorMapper.message(e)),
               data: (items) => items.isEmpty
                   ? const _EmptyState('No hay tareas registradas.')
                   : Column(
                       children: items
                           .map((task) => _TaskCard(
-                              project: project, task: task, editable: editable))
+                              project: project,
+                              task: task,
+                              editable: editable,
+                              showProgress: user?.role != UserRole.worker))
                           .toList())),
         ]));
   }
@@ -1265,7 +1357,7 @@ class _ObjectiveFormPageState extends ConsumerState<ObjectiveFormPage> {
               _field(_title, 'TÍTULO'),
               _field(_description, 'DESCRIPCIÓN', lines: 3),
               _weightField(_weight, 'PESO EN LA OBRA %'),
-              if (action.hasError) _ErrorText('${action.error}'),
+              if (action.hasError) _ErrorText(AppErrorMapper.message(action.error!)),
               FilledButton(
                   onPressed: action.isLoading
                       ? null
@@ -1327,7 +1419,7 @@ class _ActivityFormPageState extends ConsumerState<ActivityFormPage> {
         .toSet();
     final catalogueSelector = activeTemplates.when(
         loading: () => const AppLoader(),
-        error: (error, _) => _ErrorText('$error'),
+        error: (error, _) => _ErrorText(AppErrorMapper.message(error)),
         data: (templates) {
           final available = templates
               .where((template) => !existingTemplateIds.contains(template.id))
@@ -1378,7 +1470,7 @@ class _ActivityFormPageState extends ConsumerState<ActivityFormPage> {
               _field(_title, 'TÍTULO'),
               _field(_description, 'DESCRIPCIÓN', lines: 3),
               if (!_fromCatalog) _weightField(_weight, 'PESO EN EL OBJETIVO %'),
-              if (action.hasError) _ErrorText('${action.error}'),
+              if (action.hasError) _ErrorText(AppErrorMapper.message(action.error!)),
               FilledButton(
                   onPressed: action.isLoading
                       ? null
@@ -1484,14 +1576,14 @@ class _TaskFormPageState extends ConsumerState<TaskFormPage> {
                   value: _priority,
                   onChanged: (p) => setState(() => _priority = p)),
               _PersonSelector(
-                  title: 'Trabajadores asignados',
+                  title: 'Trabajadores asignados (opcional)',
                   users: selectable,
                   selected: _assigned,
                   onChanged: () => setState(() {})),
               if (user.role == UserRole.admin)
                 TaskAdminOptions(
                     value: _adminOptions, onChanged: () => setState(() {})),
-              if (action.hasError) _ErrorText('${action.error}'),
+              if (action.hasError) _ErrorText(AppErrorMapper.message(action.error!)),
               const SizedBox(height: 10),
               FilledButton(
                   onPressed: action.isLoading
@@ -1786,7 +1878,7 @@ class _SupervisorProjectTasks extends ConsumerWidget {
         const SizedBox(height: 6),
         tasks.when(
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, _) => _ErrorText('$error'),
+          error: (error, _) => _ErrorText(AppErrorMapper.message(error)),
           data: (items) => items.isEmpty
               ? const AppCard(child: Text('No hay tareas en esta obra.'))
               : Column(

@@ -350,8 +350,23 @@ service cloud.firestore {
       // Eliminar una obra es un borrado lógico (isDeleted, deletedAt,
       // deletedBy) que solo hace Admin. El borrado físico queda bloqueado
       // para no dejar huérfanos tareas, reportes, fotos ni finanzas.
-      allow update: if isAdmin()
-        && (!('isDeleted' in request.resource.data) || request.resource.data.isDeleted is bool);
+      allow update: if (isAdmin()
+        && (!('isDeleted' in request.resource.data) || request.resource.data.isDeleted is bool))
+        // Gestor y Supervisor de la obra solo actualizan los contadores de
+        // tareas: crear, cancelar o terminar una tarea los mueve en la misma
+        // transacción. El resto de la obra sigue siendo solo de Admin.
+        || ((isManager(projectId) || isSupervisor(projectId))
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['totalTasks', 'completedTasks', 'progressPercentage', 'updatedAt'])
+          && request.resource.data.totalTasks is int
+          && request.resource.data.totalTasks >= 0
+          && request.resource.data.get('completedTasks', 0) is int
+          && request.resource.data.get('completedTasks', 0) >= 0
+          && request.resource.data.get('completedTasks', 0) <= request.resource.data.totalTasks
+          && request.resource.data.progressPercentage is number
+          && request.resource.data.progressPercentage >= 0
+          && request.resource.data.progressPercentage <= 100
+          && request.resource.data.updatedAt == request.time);
       allow delete: if false;
     }
 

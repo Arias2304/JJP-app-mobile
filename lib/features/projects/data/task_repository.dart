@@ -100,9 +100,12 @@ class FirestoreTaskRepository implements TaskRepository {
 
   Future<void> _validateWorkers(
       String projectId, List<String> workerIds, UserProfile actor) async {
+    // Sin trabajadores es válido: la obra puede no tener equipo todavía
+    // (p. ej. recién creada desde la cotización) y se asignan después.
     final ids = workerIds.toSet().toList();
-    if (ids.isEmpty || ids.length != workerIds.length) {
-      throw ArgumentError('Selecciona al menos un trabajador sin duplicados.');
+    if (ids.isEmpty) return;
+    if (ids.length != workerIds.length) {
+      throw ArgumentError('No repitas trabajadores en la tarea.');
     }
     // Gestor/Supervisor cannot read full `users` profiles; the server-kept
     // `user_directory` holds the same role/isActive fields.
@@ -186,9 +189,7 @@ class FirestoreTaskRepository implements TaskRepository {
       required UserProfile actor}) async {
     if (!_canManage(actor, project))
       throw StateError('No tienes permiso para crear tareas en esta obra.');
-    if (draft.title.trim().isEmpty ||
-        draft.description.trim().isEmpty ||
-        draft.assignedUserIds.isEmpty)
+    if (draft.title.trim().isEmpty || draft.description.trim().isEmpty)
       throw ArgumentError('Completa los datos obligatorios de la tarea.');
     final hierarchyError = draft.validateHierarchy();
     if (hierarchyError != null) throw ArgumentError(hierarchyError);
@@ -406,9 +407,7 @@ class FirestoreTaskRepository implements TaskRepository {
     if (!_canManage(actor, project)) {
       throw StateError('No tienes permiso para editar tareas en esta obra.');
     }
-    if (draft.title.trim().isEmpty ||
-        draft.description.trim().isEmpty ||
-        draft.assignedUserIds.isEmpty) {
+    if (draft.title.trim().isEmpty || draft.description.trim().isEmpty) {
       throw ArgumentError('Completa los datos obligatorios de la tarea.');
     }
     if (draft.assignedUserIds.any((id) => !projectWorkerIds.contains(id))) {

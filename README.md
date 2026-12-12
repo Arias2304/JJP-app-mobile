@@ -938,3 +938,38 @@ Validación manual:
 3. Admin registra un pago en una tarea → Cotización → Interna (Admin).
 4. Desde una sección del menú, atrás → inicio; atrás de nuevo → sale.
 5. En un teléfono con botones en pantalla, "Crear obra" queda visible.
+
+## Correcciones de QA del Gestor (12 de diciembre de 2026, segunda tanda)
+
+- **El Gestor no podía crear tareas:** crear una tarea suma `totalTasks` de la
+  obra en la misma transacción y la regla de `projects` solo dejaba
+  actualizar al Admin. Ahora Gestor y Supervisor de la obra pueden mover
+  **solo** `totalTasks`, `completedTasks`, `progressPercentage` y
+  `updatedAt` (con límites). Además los trabajadores son opcionales al
+  crear/editar una tarea: una obra recién creada desde la cotización aún no
+  tiene equipo.
+- **Obra simplificada para el Gestor:** no ve Información de obra, Equipo
+  ni la tarjeta de valores de la cotización. Su sección **Cotización** lista
+  los objetivos (capítulos) desplegables con sus actividades; cada una
+  muestra % de avance y "N de M tareas terminadas". Al tocar una actividad
+  se abren sus tareas con su % y el último avance del trabajador y en qué
+  revisión va (supervisor/gestor/admin). Admin y Supervisor ven la misma
+  vista como "Objetivos y actividades" (el Supervisor sin porcentajes).
+- **Avance de la obra:** se calcula con las actividades creadas
+  ("X % · N de M actividades terminadas"): ponderado si los pesos suman 100,
+  si no, promedio de lo creado.
+- **Historial** plegado por defecto; los eventos se cargan al abrirlo.
+
+Despliegue (lo ejecuta el usuario):
+
+```bash
+firebase deploy --only firestore:rules
+```
+
+Validación manual:
+
+1. Como Gestor, abrir una obra creada desde cotización → Cotización →
+   desplegar un capítulo → tocar una actividad → Agregar tarea sin
+   trabajadores: se crea y la actividad pasa a "0 de 1 tareas".
+2. Como Gestor no aparecen Información de obra, Equipo ni los valores.
+3. El historial aparece cerrado y se abre al tocarlo.

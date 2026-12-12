@@ -138,6 +138,30 @@ describe("tasks", () => {
     await assertSucceeds(setDoc(doc(db("supervisor"), "tasks", "t1"), newTask("supervisor")));
     await assertSucceeds(setDoc(doc(db("manager"), "tasks", "t2"), newTask("manager")));
   });
+  // La app crea la tarea y suma totalTasks de la obra en la misma transacción.
+  function createTaskBatch(uid, taskId) {
+    const store = db(uid);
+    const batch = writeBatch(store);
+    batch.set(doc(store, "tasks", taskId), newTask(uid));
+    batch.update(doc(store, "projects", PROJECT), {
+      totalTasks: 2, progressPercentage: 0, updatedAt: serverTimestamp(),
+    });
+    return batch.commit();
+  }
+  test("Gestor y Supervisor crean la tarea junto con el contador de la obra", async () => {
+    await assertSucceeds(createTaskBatch("manager", "t3"));
+    await assertSucceeds(createTaskBatch("supervisor", "t4"));
+  });
+  test("Gestor y Supervisor solo tocan los contadores de la obra", async () => {
+    await assertFails(updateDoc(doc(db("manager"), "projects", PROJECT), {name: "Otra"}));
+    await assertFails(updateDoc(doc(db("supervisor"), "projects", PROJECT), {
+      totalTasks: 2, managerId: "supervisor", progressPercentage: 0, updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(doc(db("manager"), "projects", PROJECT), {
+      totalTasks: 1, completedTasks: 5, progressPercentage: 100, updatedAt: serverTimestamp(),
+    }));
+    await assertFails(createTaskBatch("otherSupervisor", "t5"));
+  });
   test("Supervisor de otra obra no crea tareas", async () => {
     await assertFails(setDoc(doc(db("otherSupervisor"), "tasks", "t1"), newTask("otherSupervisor")));
   });
